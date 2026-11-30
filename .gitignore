@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated and compiled C
+*.o
+*.obj
+*.exe
+*.out
+*.a
+*.so
+*.dll
+
+# VS Code extension
+editors/vscode/node_modules/
+editors/vscode/out/
+*.vsix
+
+# MagicDraw and editor backups
+*.bak
+*~
+
+# OS
+.DS_Store
+Thumbs.db
