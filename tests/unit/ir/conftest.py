@@ -1,6 +1,7 @@
 """IR builders shared by the IR tests."""
 
 from collections.abc import Callable
+from typing import cast
 
 import pytest
 
@@ -13,9 +14,9 @@ from bfsl.ir import (
     BytesType,
     Call,
     Checksum,
+    Endian,
     EnumDecl,
     EnumMember,
-    Endian,
     Field,
     FormatDecl,
     IntKind,
@@ -38,6 +39,7 @@ from bfsl.ir import (
     UnionDecl,
     walk,
 )
+from bfsl.ir.nodes import Padding
 
 
 def located(root: Node, file: str = "test.bfsl") -> Node:
@@ -148,7 +150,7 @@ def png_module() -> Module:
 
 @pytest.fixture
 def png() -> Module:
-    return located(png_module(), "png.bfsl")
+    return cast(Module, located(png_module(), "png.bfsl"))
 
 
 @pytest.fixture(name="png_module")
@@ -166,7 +168,7 @@ def located_fixture() -> Callable[..., Node]:
 def build() -> Callable[..., Module]:
     """Wrap fields in a located ``struct S`` inside a module."""
 
-    def _build(*members: Node) -> Module:
-        return located(Module(declarations=[StructDecl(name="S", members=list(members))]))
+    def _build(*members: Field | Padding) -> Module:
+        return cast(Module, located(Module(declarations=[StructDecl(name="S", members=list(members))])))
 
     return _build
