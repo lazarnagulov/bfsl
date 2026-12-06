@@ -46,12 +46,14 @@ def u8() -> IntType:
 def codes(module) -> list[str | None]:
     return [d.code for d in check_invariants(module)]
 
+
 def where_clause() -> Expr:
     return Binary(
         op=BinaryOp.GT,
         left=Builtin(value=BuiltinValue.VALUE),
         right=IntLiteral(value=0),
     )
+
 
 def test_png_example_is_valid(png):
     assert check_invariants(png) == []
@@ -86,6 +88,7 @@ def test_missing_location_is_reported_at_the_parent_location():
     [diagnostic] = check_invariants(module)
     assert diagnostic.code == "ir.missing-location"
     assert diagnostic.location == SourceLocation("spec.bfsl", 2, 1)
+
 
 def test_ir_must_be_a_tree(build):
     condition = Binary(op=BinaryOp.NE, left=Name(name="flags"), right=IntLiteral(value=0))
@@ -150,6 +153,7 @@ def test_conflicting_field_clauses(build, a, b):
 
     assert codes(build(field)) == ["ir.modifier-conflict"]
 
+
 @pytest.mark.parametrize("field_type", [u8(), BytesType(length=IntLiteral(value=4))])
 def test_size_is_not_allowed_on_integer_and_bytes_fields(build, field_type):
     assert codes(build(Field(name="f", type=field_type, size=IntLiteral(value=4)))) == ["ir.size-not-allowed"]
@@ -192,6 +196,7 @@ def test_bitfield_member_cannot_have_expect_and_where(located):
         members=[member],
     )
     assert codes(located(Module(declarations=[bitfield]))) == ["ir.modifier-conflict"]
+
 
 def test_repeat_needs_an_array_without_count(build):
     field = Field(

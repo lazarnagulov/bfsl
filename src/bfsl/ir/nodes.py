@@ -232,6 +232,7 @@ class ArrayType(TypeRef):
     element: TypeRef
     count: Expr | None = None
 
+
 @_node
 class SwitchCase(Node):
     value: Expr
@@ -287,6 +288,7 @@ class Padding(Node):
     """``pad[size]``: bytes that are skipped."""
 
     size: Expr
+
 
 @_node
 class ConstDecl(Decl):
