@@ -918,7 +918,7 @@ Operators are listed from the highest to the lowest precedence. The precedence a
 | Level | Operators | Associativity | Operands |
 |---|---|---|---|
 | 1 | `.` member access, `f(...)` call | Left | Field, bitfield member, or enum member (`OptionKind.END`) |
-| 2 | `!`, `~` (unary) | Right | `!` boolean, `~` integer |
+| 2 | `!`, `~`, `-` (unary) | Right | `!` boolean; `~` and `-` integers |
 | 3 | `*`, `/`, `%` | Left | Integers |
 | 4 | `+`, `-` | Left | Integers |
 | 5 | `<<`, `>>` | Left | Integers |
