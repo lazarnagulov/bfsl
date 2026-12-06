@@ -12,6 +12,16 @@ add_library(bfsl-c-runtime STATIC
     src/reader.c
 )
 
+if(WIN32)
+    target_sources(bfsl-c-runtime PRIVATE
+        src/reader_windows.c
+    )
+else()
+    target_sources(bfsl-c-runtime PRIVATE
+        src/reader_posix.c
+    )
+endif()
+
 add_library(bfsl::runtime ALIAS bfsl-c-runtime)
 
 target_include_directories(bfsl-c-runtime
