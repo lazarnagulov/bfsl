@@ -40,7 +40,7 @@ def _link() -> Any:
 # --- Enumerations ---------------------------------------------------------------------------
 
 
-class IntKind(enum.Enum):
+class IntKind(enum.StrEnum):
     U8 = "u8"
     U16 = "u16"
     U32 = "u32"
@@ -64,27 +64,28 @@ class IntKind(enum.Enum):
         return self.bits // 8
 
 
-class Endian(enum.Enum):
+class Endian(enum.StrEnum):
     LITTLE = "little"
     BIG = "big"
 
 
-class BitOrder(enum.Enum):
+class BitOrder(enum.StrEnum):
     MSB_FIRST = "msb_first"
     LSB_FIRST = "lsb_first"
 
 
-class RepeatKind(enum.Enum):
+class RepeatKind(enum.StrEnum):
     WHILE = "while"
     UNTIL = "until"
 
 
-class UnaryOp(enum.Enum):
+class UnaryOp(enum.StrEnum):
     NOT = "!"
     BIT_NOT = "~"
+    NEG = "-"
 
 
-class BinaryOp(enum.Enum):
+class BinaryOp(enum.StrEnum):
     MUL = "*"
     DIV = "/"
     MOD = "%"
@@ -105,7 +106,7 @@ class BinaryOp(enum.Enum):
     OR = "||"
 
 
-class BuiltinValue(enum.Enum):
+class BuiltinValue(enum.StrEnum):
     VALUE = "$value"
     REMAINING = "$remaining"
     LAST = "$last"
@@ -409,17 +410,19 @@ def dump(value: Any) -> Any:
 
     Enum values become their source spelling. Useful for comparing IRs and in test failures.
     """
-    if isinstance(value, Node):
-        data: dict[str, Any] = {"node": type(value).__name__}
-        for f in fields(value):
-            if f.name != "loc" and not f.metadata.get("link"):
-                data[f.name] = dump(getattr(value, f.name))
-        return data
-    if isinstance(value, list):
-        return [dump(item) for item in value]
-    if isinstance(value, enum.Enum):
-        return value.value
-    return value
+    match value:
+        case Node():
+            data: dict[str, Any] = {"node": type(value).__name__}
+            for f in fields(value):
+                if f.name != "loc" and not f.metadata.get("link"):
+                    data[f.name] = dump(getattr(value, f.name))
+            return data
+        case list():
+            return [dump(item) for item in value]
+        case enum.Enum():
+            return value.value
+        case _:
+            return value
 
 
 def equivalent(a: Node, b: Node) -> bool:

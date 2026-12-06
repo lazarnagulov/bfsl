@@ -1,5 +1,6 @@
 from bfsl.diagnostics import Diagnostic
 from bfsl.ir import (
+    BinaryOp,
     ConstDecl,
     EnumDecl,
     Expr,
@@ -24,6 +25,12 @@ from bfsl.ir import (
 def test_int_kind_properties():
     assert (IntKind.U16.bits, IntKind.U16.size, IntKind.U16.signed) == (16, 2, False)
     assert (IntKind.I64.bits, IntKind.I64.size, IntKind.I64.signed) == (64, 8, True)
+
+
+def test_enums_are_their_source_spelling():
+    assert IntKind("u8") is IntKind.U8
+    assert BinaryOp.SHL == "<<" and str(BinaryOp.SHL) == "<<"
+    assert f"{IntKind.I32}" == "i32"
 
 
 def test_references_are_both_refs_and_expressions_or_types():
@@ -82,6 +89,7 @@ def test_dump_uses_source_spelling():
         "checksum": None,
         "condition": None,
     }
+    assert type(dump(IntKind.U16)) is str
 
 
 def test_source_location_str():

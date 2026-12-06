@@ -23,6 +23,14 @@ the adapter. The UML frontend can hand in models that break them, and gets diagn
     ``expect``, ``where``, ``switch`` or ``using``; ``switch`` with ``expect``, ``where`` or
     ``using``; ``using`` with ``expect``, ``where`` or ``size``. A bitfield member does not
     combine ``expect`` with ``where``.
+``ir.size-not-allowed``
+    ``size`` is not used on an integer or ``bytes`` field, whose length is already given by
+    its type (section 4.7). Enum and bitfield fields are checked by semantic analysis, which
+    knows what a named type refers to.
+``ir.empty-switch``
+    A ``switch`` has at least one case; ``default`` alone does not select anything.
+``ir.empty-covers``
+    A checksum covers at least one field.
 ``ir.repeat-array``
     A field has ``while``/``until`` exactly when its type is an array without a count
     (``T[]``), and an array without a count appears nowhere else.
@@ -32,7 +40,7 @@ the adapter. The UML frontend can hand in models that break them, and gets diagn
     A string literal only appears as an argument of ``hex`` or ``ascii``.
 
 Rules that need name lookup or types (unresolved names, duplicates, type compatibility,
-bitfield widths, ``size`` on an integer field, ``switch`` on a non-union field, where
+bitfield widths, ``size`` on an enum or bitfield field, ``switch`` on a non-union field, where
 ``$remaining`` may appear, ...) belong to semantic analysis, not to these invariants.
 """
 
@@ -50,14 +58,18 @@ from bfsl.ir.location import SourceLocation
 from bfsl.ir.nodes import (
     ArrayType,
     BitfieldMember,
+    BytesType,
     Call,
+    Checksum,
     Field,
     IntType,
     Module,
     NamedType,
     Node,
     StringLiteral,
+    Switch,
     TypeRef,
+    children,
 )
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -134,26 +146,24 @@ class _Checker:
             if isinstance(name, str) and not _IDENTIFIER.fullmatch(name):
                 self.report(location, "ir.invalid-name", f"{kind}.{attribute} {name!r} is not a valid name")
 
-        if isinstance(node, Field):
-            self.check_field(node, location)
-        elif isinstance(node, BitfieldMember) and node.expect is not None and node.where is not None:
-            self.report(
-                location, "ir.modifier-conflict", f"bitfield member '{node.name}' cannot combine `expect` and `where`"
-            )
-        elif isinstance(node, ArrayType):
-            self.check_array(node, parent, location)
-        elif isinstance(node, StringLiteral):
-            if not (isinstance(parent, Call) and parent.function in _STRING_FUNCTIONS):
+        match node:
+            case Field():
+                self.check_field(node, location)
+            case BitfieldMember(expect=Node(), where=Node()):
+                self.report(
+                    location, "ir.modifier-conflict", f"bitfield member '{node.name}' cannot combine `expect` and `where`"
+                )
+            case ArrayType():
+                self.check_array(node, parent, location)
+            case StringLiteral() if not (isinstance(parent, Call) and parent.function in _STRING_FUNCTIONS):
                 self.report(location, "ir.string-literal", "a string literal is only allowed as the argument of hex or ascii")
+            case Switch(cases=[]):
+                self.report(location, "ir.empty-switch", "a `switch` needs at least one case")
+            case Checksum(covers=[]):
+                self.report(location, "ir.empty-covers", "a checksum must cover at least one field")
 
-        for f in fields(node):
-            if f.metadata.get("link"):
-                continue
-            value = getattr(node, f.name)
-            items = value if isinstance(value, list) else [value]
-            for item in items:
-                if isinstance(item, Node):
-                    self.visit(item, node, location)
+        for child in children(node):
+            self.visit(child, node, location)
 
     def check_field(self, node: Field, location: SourceLocation | None) -> None:
         for a, b in _FIELD_CONFLICTS:
@@ -163,6 +173,13 @@ class _Checker:
                     "ir.modifier-conflict",
                     f"field '{node.name}' cannot combine `{_CLAUSE_KEYWORDS[a]}` and `{_CLAUSE_KEYWORDS[b]}`",
                 )
+        if node.size is not None and isinstance(node.type, (IntType, BytesType)):
+            kind = "an integer" if isinstance(node.type, IntType) else "a `bytes`"
+            self.report(
+                location,
+                "ir.size-not-allowed",
+                f"field '{node.name}' cannot have `size`: the length of {kind} field is given by its type",
+            )
         open_array = isinstance(node.type, ArrayType) and node.type.count is None
         if node.repeat is not None and not open_array:
             self.report(

@@ -28,6 +28,9 @@ from bfsl.ir import (
     StringLiteral,
     StructDecl,
     Switch,
+    SwitchCase,
+    Unary,
+    UnaryOp,
     UnionAlternative,
     UnionDecl,
     check_invariants,
@@ -110,7 +113,11 @@ _CLAUSES = {
     "expect": lambda: IntLiteral(value=1),
     "where": lambda: Binary(op=BinaryOp.GT, left=Builtin(value=BuiltinValue.VALUE), right=IntLiteral(value=0)),
     "size": lambda: IntLiteral(value=4),
-    "switch": lambda: Switch(discriminant=Name(name="kind"), default=Ref(name="other")),
+    "switch": lambda: Switch(
+        discriminant=Name(name="kind"),
+        cases=[SwitchCase(value=IntLiteral(value=1), alternative=Ref(name="one"))],
+        default=Ref(name="other"),
+    ),
     "repeat": lambda: Repeat(kind=RepeatKind.UNTIL, condition=Name(name="done")),
     "checksum": lambda: Checksum(algorithm="crc32", covers=[Ref(name="kind")]),
 }
@@ -133,9 +140,40 @@ _CLAUSES = {
     ],
 )
 def test_conflicting_field_clauses(build, a, b):
-    field_type = ArrayType(element=u8()) if "repeat" in (a, b) else u8()
+    if "repeat" in (a, b):
+        field_type = ArrayType(element=u8())
+    elif "size" in (a, b):
+        field_type = NamedType(name="T")  # `size` on an integer is ir.size-not-allowed
+    else:
+        field_type = u8()
     field = Field(name="f", type=field_type, **{a: _CLAUSES[a](), b: _CLAUSES[b]()})
     assert codes(build(field)) == ["ir.modifier-conflict"]
+
+
+@pytest.mark.parametrize("field_type", [u8(), BytesType(length=IntLiteral(value=4))])
+def test_size_is_not_allowed_on_integer_and_bytes_fields(build, field_type):
+    assert codes(build(Field(name="f", type=field_type, size=IntLiteral(value=4)))) == ["ir.size-not-allowed"]
+
+
+def test_size_is_allowed_on_arrays_and_named_types(build):
+    array = Field(name="a", type=ArrayType(element=u8(), count=IntLiteral(value=2)), size=IntLiteral(value=4))
+    named = Field(name="s", type=NamedType(name="S"), size=IntLiteral(value=4))
+    assert codes(build(array, named)) == []
+
+
+def test_switch_needs_a_case(build):
+    switch = Switch(discriminant=Name(name="kind"), default=Ref(name="other"))
+    assert codes(build(Field(name="f", type=NamedType(name="U"), switch=switch))) == ["ir.empty-switch"]
+
+
+def test_checksum_covers_a_field(build):
+    checksum = Checksum(algorithm="crc32", covers=[])
+    assert codes(build(Field(name="crc", type=IntType(kind=IntKind.U32), checksum=checksum))) == ["ir.empty-covers"]
+
+
+def test_unary_minus(build):
+    expect = Unary(op=UnaryOp.NEG, operand=IntLiteral(value=1))
+    assert codes(build(Field(name="f", type=IntType(kind=IntKind.I8), expect=expect))) == []
 
 
 def test_bitfield_member_cannot_have_expect_and_where(located):

@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from bfsl.ir.location import SourceLocation
 
 
-class Severity(enum.Enum):
+class Severity(enum.StrEnum):
     ERROR = "error"
     WARNING = "warning"
     INFO = "info"
