@@ -7,6 +7,7 @@ typedef struct bfsl_reader bfsl_reader;
 
 typedef enum {
     BFSL_OK = 0,
+    BFSL_EOF,
     BFSL_ERR_TRUNCATED,
     BFSL_ERR_EXPECT_MISMATCH,
     BFSL_ERR_WHERE_FAILED,
@@ -16,11 +17,21 @@ typedef enum {
     BFSL_ERR_CHECKSUM_MISMATCH,
     BFSL_ERR_SIZE_MISMATCH,
     BFSL_ERR_INVALID_ARGUMENT,
-    BFSL_ERR_NOT_IMPLEMENTED,
+    
+    BFSL_ERR_NOT_FOUND,
+    BFSL_ERR_PERMISSION_DENIED,
+    BFSL_ERR_IO_ERROR,
+    BFSL_ERR_RESOURCE_EXHAUSTED,
+    BFSL_ERR_TOO_LARGE,
+    BFSL_ERR_INVALID_HANDLE,
+    BFSL_ERR_RESOURCE_BUSY,
+
     BFSL_ERR_SYSTEM_ERROR,
+    BFSL_ERR_OUT_OF_MEMORY,
+    BFSL_ERR_NOT_IMPLEMENTED,
 } bfsl_status;
 
-const char* bfsl_reader_status_string(bfsl_status status);
+const char* bfsl_status_string(bfsl_status status);
 
 bfsl_status bfsl_reader_read(
     bfsl_reader* reader,

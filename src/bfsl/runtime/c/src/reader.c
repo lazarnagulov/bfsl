@@ -1,4 +1,6 @@
+#include <stdlib.h>
 #include <bfsl/reader.h>
+
 #include "internal/reader.h"
 
 bfsl_status bfsl_reader__slice_read(bfsl_reader* reader, uint64_t offset, void* buffer, size_t length, size_t* bytes_read) {
@@ -19,15 +21,40 @@ bfsl_status bfsl_reader__mem_read(bfsl_reader* reader, uint64_t offset, void* bu
     return BFSL_ERR_NOT_IMPLEMENTED;
 }
 
-bfsl_status bfsl_reader_open_file(bfsl_reader** reader, const char* path) {
-    (void) reader;
-    (void) path;
-    return BFSL_ERR_NOT_IMPLEMENTED;
-}
+const char* bfsl_status_string(bfsl_status status) {
+    static const char *const strings[] = {
+        [BFSL_OK]                      = "ok",
+        [BFSL_EOF]                     = "eof",
+        [BFSL_ERR_TRUNCATED]           = "truncated",
+        [BFSL_ERR_EXPECT_MISMATCH]     = "expect_mismatch",
+        [BFSL_ERR_WHERE_FAILED]        = "where_failed",
+        [BFSL_ERR_VALIDATE_FAILED]     = "validate_failed",
+        [BFSL_ERR_INVALID_ENUM]        = "invalid_enum",
+        [BFSL_ERR_UNSUPPORTED_VARIANT] = "unsupported_variant",
+        [BFSL_ERR_CHECKSUM_MISMATCH]   = "checksum_mismatch",
+        [BFSL_ERR_SIZE_MISMATCH]       = "size_mismatch",
+        [BFSL_ERR_INVALID_ARGUMENT]    = "invalid_argument",
+        [BFSL_ERR_NOT_FOUND]           = "not_found",
+        [BFSL_ERR_PERMISSION_DENIED]   = "permission_denied",
+        [BFSL_ERR_IO_ERROR]            = "io_error",
+        [BFSL_ERR_RESOURCE_EXHAUSTED]  = "resource_exhausted",
+        [BFSL_ERR_TOO_LARGE]           = "too_large",
+        [BFSL_ERR_INVALID_HANDLE]      = "invalid_handle",
+        [BFSL_ERR_RESOURCE_BUSY]       = "resource_busy",
 
-const char* bfsl_reader_status_string(bfsl_status status) {
-    (void) status;
-    return "";
+        [BFSL_ERR_NOT_IMPLEMENTED]     = "not_implemented",
+        [BFSL_ERR_OUT_OF_MEMORY]       = "out_of_memory",
+        [BFSL_ERR_SYSTEM_ERROR]        = "system_error",
+    };
+
+    unsigned int index = (unsigned int)status;
+    size_t count = sizeof(strings) / sizeof(strings[0]);
+
+    if (index >= count || strings[index] == NULL) {
+        return "unknown_status";
+    }
+
+    return strings[index];
 }
 
 bfsl_status bfsl_reader_open_memory(bfsl_reader** reader, const void* data, size_t size) {
@@ -46,14 +73,40 @@ bfsl_status bfsl_reader_open_slice(bfsl_reader** reader, bfsl_reader* parent, ui
 }
 
 bfsl_status bfsl_reader_close(bfsl_reader* reader) {
-    (void) reader;
-    return BFSL_ERR_NOT_IMPLEMENTED;
+    if (reader == NULL) return BFSL_ERR_INVALID_ARGUMENT;
+
+    bfsl_status status = BFSL_OK;
+
+    switch(reader->type) {
+    case BFSL_READER_FILE:
+        status = bfsl_reader__close(reader);
+        break;
+    case BFSL_READER_MEMORY:
+    case BFSL_READER_SLICE:
+        break;
+    default:
+        status = BFSL_ERR_SYSTEM_ERROR;
+    }
+
+    free(reader);
+    return status;
 }
 
 bfsl_status bfsl_reader_size(bfsl_reader* reader, uint64_t* size) {
-    (void) reader;
-    (void) size;
-    return BFSL_ERR_NOT_IMPLEMENTED;
+    if (reader == NULL || size == NULL) return BFSL_ERR_INVALID_ARGUMENT;
+    
+    switch(reader->type) {
+    case BFSL_READER_FILE:
+        return bfsl_reader__size(reader, size);
+    case BFSL_READER_MEMORY:
+        *size = (uint64_t)reader->as.memory.size;
+        return BFSL_OK;
+    case BFSL_READER_SLICE:
+        *size = reader->as.slice.length;
+        return BFSL_OK;
+    default:
+        return BFSL_ERR_SYSTEM_ERROR;
+    }
 }
 
 bfsl_status bfsl_reader_read(
