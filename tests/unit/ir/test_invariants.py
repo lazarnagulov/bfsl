@@ -36,7 +36,7 @@ from bfsl.ir import (
     UnionDecl,
     check_invariants,
 )
-from bfsl.ir.nodes import Expr
+from bfsl.ir.nodes import ConstDecl, Expr
 
 
 def u8() -> IntType:
@@ -88,6 +88,28 @@ def test_missing_location_is_reported_at_the_parent_location():
     [diagnostic] = check_invariants(module)
     assert diagnostic.code == "ir.missing-location"
     assert diagnostic.location == SourceLocation("spec.bfsl", 2, 1)
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        ConstDecl(name="C", type=u8(), value=IntLiteral(value=1)),
+        Field(name="f", type=IntLiteral(value=1)),  # ty: ignore[invalid-argument-type]
+        Field(
+            name="f",
+            type=u8(),
+            expect=Binary(
+                op=BinaryOp.EQ,
+                left=IntLiteral(value=1),
+                right=IntLiteral(value=1),
+            ),
+        ),
+        Field(name="f", type=u8(), expect=IntLiteral(value=True)),
+        Field(name="f", type=u8(), endian="big"),  # ty: ignore[invalid-argument-type]
+    ],
+)
+def test_attributes_must_have_their_annotated_type(build, node):
+    assert codes(build(node)) == ["ir.node-type"]
 
 
 def test_ir_must_be_a_tree(build):

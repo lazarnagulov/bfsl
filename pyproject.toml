@@ -25,9 +25,13 @@ bfsl = "bfsl.cli:main"
 [tool.ruff]
 line-length = 110
 target-version = "py313"
+extend-exclude = ["./src/bfsl/runtime/c"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
+
+[tool.ty.src]
+exclude = ["./src/bfsl/runtime/c"]
 
 [tool.setuptools.dynamic]
 version = { attr = "bfsl.__version__" }
