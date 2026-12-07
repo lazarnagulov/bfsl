@@ -98,11 +98,7 @@ def test_missing_location_is_reported_at_the_parent_location():
         Field(
             name="f",
             type=u8(),
-            expect=Binary(
-                op=BinaryOp.EQ,
-                left=IntLiteral(value=1),
-                right=IntLiteral(value=1),
-            ),
+            expect=SourceLocation(file="test.bfsl", line=3, column=1),  # ty: ignore[invalid-argument-type]
         ),
         Field(name="f", type=u8(), expect=IntLiteral(value=True)),
         Field(name="f", type=u8(), endian="big"),  # ty: ignore[invalid-argument-type]
