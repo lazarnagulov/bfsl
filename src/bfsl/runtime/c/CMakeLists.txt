@@ -4,6 +4,7 @@ project(bfsl-c-runtime VERSION 0.2.0 LANGUAGES C)
 
 add_library(bfsl-c-runtime STATIC
     src/reader.c
+    src/cursor.c
 )
 
 if(WIN32)

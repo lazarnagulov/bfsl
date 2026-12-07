@@ -13,4 +13,6 @@ void test_reader_null_arguments(void);
 void test_reader_read_zero_bytes(void);
 void test_reader_read_past_eof(void);
 
+void run_reader_tests(void);
+
 #endif // BFSL_READER_TEST_H
