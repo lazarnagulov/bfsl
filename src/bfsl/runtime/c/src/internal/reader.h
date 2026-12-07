@@ -14,7 +14,7 @@ struct bfsl_reader {
     union {
         intptr_t os_handle; 
         struct {
-            const uint8_t data;
+            const uint8_t* data;
             size_t size;
         } memory;
         struct {

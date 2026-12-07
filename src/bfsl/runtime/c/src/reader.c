@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <memory.h>
 #include <bfsl/reader.h>
 
 #include "internal/reader.h"
@@ -13,12 +14,17 @@ bfsl_status bfsl_reader__slice_read(bfsl_reader* reader, uint64_t offset, void* 
 }
 
 bfsl_status bfsl_reader__mem_read(bfsl_reader* reader, uint64_t offset, void* buffer, size_t length, size_t* bytes_read) {
-    (void) reader;
-    (void) offset;
-    (void) buffer;
-    (void) length;
-    (void) bytes_read;
-    return BFSL_ERR_NOT_IMPLEMENTED;
+    if (bytes_read) *bytes_read = 0;
+    if (offset >= reader->as.memory.size) 
+        return length == 0 ? BFSL_OK : BFSL_EOF;
+
+    uint64_t available = reader->as.memory.size - offset;
+    size_t to_read = available < length ? (size_t)available : length;
+
+    memcpy(buffer, reader->as.memory.data + offset, to_read);
+    if (bytes_read) *bytes_read = to_read;
+
+    return (to_read < length) ? BFSL_EOF : BFSL_OK;
 }
 
 const char* bfsl_status_string(bfsl_status status) {
@@ -58,10 +64,17 @@ const char* bfsl_status_string(bfsl_status status) {
 }
 
 bfsl_status bfsl_reader_open_memory(bfsl_reader** reader, const void* data, size_t size) {
-    (void) reader;
-    (void) data;
-    (void) size;
-    return BFSL_ERR_NOT_IMPLEMENTED;
+    if (reader == NULL || (data == NULL && size != 0)) 
+        return BFSL_ERR_INVALID_ARGUMENT;
+
+    *reader = malloc(sizeof(struct bfsl_reader));
+    if (*reader == NULL) return BFSL_ERR_OUT_OF_MEMORY;
+
+    (*reader)->type = BFSL_READER_MEMORY;
+    (*reader)->as.memory.size = size;
+    (*reader)->as.memory.data = (const uint8_t*)data;
+
+    return BFSL_OK;
 }
 
 bfsl_status bfsl_reader_open_slice(bfsl_reader** reader, bfsl_reader* parent, uint64_t offset, uint64_t length) {
