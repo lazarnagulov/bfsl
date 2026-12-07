@@ -2,12 +2,6 @@ cmake_minimum_required(VERSION 3.20)
 
 project(bfsl-c-runtime VERSION 0.2.0 LANGUAGES C)
 
-option(BFSL_RUNTIME_BUILD_TESTS "Build C runtime unit tests" OFF)
-
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    set(BFSL_RUNTIME_BUILD_TESTS ON)
-endif()
-
 add_library(bfsl-c-runtime STATIC
     src/reader.c
 )
@@ -50,7 +44,6 @@ else()
     )
 endif()
 
-# if(BFSL_RUNTIME_BUILD_TESTS)
-#     enable_testing()
-#     add_subdirectory(tests)
-# endif()
+if(BFSL_RUNTIME_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()
