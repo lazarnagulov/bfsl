@@ -24,8 +24,9 @@ Nodes compare by identity, so passes can use them as dictionary keys. Use :func:
 from __future__ import annotations
 
 import enum
+from collections.abc import Iterator
 from dataclasses import dataclass, field, fields
-from typing import Any, Iterator
+from typing import Any
 
 from bfsl.ir.location import SourceLocation
 
@@ -35,9 +36,6 @@ _node = dataclass(eq=False, kw_only=True)
 def _link() -> Any:
     """A field that points at another node elsewhere in the tree (not a child)."""
     return field(default=None, repr=False, metadata={"link": True})
-
-
-# --- Enumerations ---------------------------------------------------------------------------
 
 
 class IntKind(enum.StrEnum):
@@ -112,9 +110,6 @@ class BuiltinValue(enum.StrEnum):
     LAST = "$last"
 
 
-# --- Base classes ---------------------------------------------------------------------------
-
-
 @_node
 class Node:
     loc: SourceLocation | None = None
@@ -143,9 +138,6 @@ class Ref(Node):
 
     name: str
     target: Node | None = _link()
-
-
-# --- Expressions ----------------------------------------------------------------------------
 
 
 @_node
@@ -208,13 +200,12 @@ class Binary(Expr):
 
 @_node
 class Call(Expr):
-    """A built-in function call: ``hex``, ``ascii``, ``zeros``, ``size_of``, ``offset_of``, ``len``, ``present``."""
+    """
+    A built-in function call: ``hex``, ``ascii``, ``zeros``, ``size_of``, ``offset_of``, ``len``, ``present``.
+    """
 
     function: str
     args: list[Expr] = field(default_factory=list)
-
-
-# --- Types ----------------------------------------------------------------------------------
 
 
 @_node
@@ -240,9 +231,6 @@ class ArrayType(TypeRef):
 
     element: TypeRef
     count: Expr | None = None
-
-
-# --- Fields ---------------------------------------------------------------------------------
 
 
 @_node
@@ -300,9 +288,6 @@ class Padding(Node):
     """``pad[size]``: bytes that are skipped."""
 
     size: Expr
-
-
-# --- Declarations ---------------------------------------------------------------------------
 
 
 @_node
@@ -381,9 +366,6 @@ class Module(Node):
     """A whole specification: its declarations in source order."""
 
     declarations: list[Decl] = field(default_factory=list)
-
-
-# --- Traversal and comparison ---------------------------------------------------------------
 
 
 def children(node: Node) -> Iterator[Node]:

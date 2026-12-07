@@ -7,7 +7,7 @@ name = "bfsl"
 dynamic = ["version"]
 description = "BFSL (Binary Format Specification Language): declarative binary format specifications compiled to C parsers and validators"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "textX>=4.0",
 ]
@@ -15,10 +15,23 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "ruff>=0.8.0",
+    "ty>=0.0.1a0",
 ]
 
 [project.scripts]
 bfsl = "bfsl.cli:main"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+extend-exclude = ["./src/bfsl/runtime/c"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ty.src]
+exclude = ["./src/bfsl/runtime/c"]
 
 [tool.setuptools.dynamic]
 version = { attr = "bfsl.__version__" }

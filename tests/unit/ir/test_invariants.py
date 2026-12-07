@@ -1,3 +1,5 @@
+from typing import cast
+
 import pytest
 
 from bfsl.diagnostics import Severity
@@ -13,7 +15,6 @@ from bfsl.ir import (
     BytesType,
     Call,
     Checksum,
-    ConstDecl,
     Field,
     IntKind,
     IntLiteral,
@@ -35,14 +36,23 @@ from bfsl.ir import (
     UnionDecl,
     check_invariants,
 )
+from bfsl.ir.nodes import ConstDecl, Expr
 
 
 def u8() -> IntType:
     return IntType(kind=IntKind.U8)
 
 
-def codes(module) -> list[str]:
+def codes(module) -> list[str | None]:
     return [d.code for d in check_invariants(module)]
+
+
+def where_clause() -> Expr:
+    return Binary(
+        op=BinaryOp.GT,
+        left=Builtin(value=BuiltinValue.VALUE),
+        right=IntLiteral(value=0),
+    )
 
 
 def test_png_example_is_valid(png):
@@ -72,8 +82,9 @@ def test_missing_location_is_reported_at_the_parent_location():
         loc=SourceLocation("spec.bfsl", 1, 1),
         declarations=[StructDecl(name="S", loc=SourceLocation("spec.bfsl", 2, 1), members=[])],
     )
-    module.declarations[0].members.append(Field(name="f", type=u8(), loc=None))
-    module.declarations[0].members[0].type.loc = SourceLocation("spec.bfsl", 3, 8)
+    struct = cast(StructDecl, module.declarations[0])
+    struct.members.append(Field(name="f", type=u8(), loc=None))
+    cast(Field, struct.members[0]).type.loc = SourceLocation("spec.bfsl", 3, 8)
     [diagnostic] = check_invariants(module)
     assert diagnostic.code == "ir.missing-location"
     assert diagnostic.location == SourceLocation("spec.bfsl", 2, 1)
@@ -82,11 +93,15 @@ def test_missing_location_is_reported_at_the_parent_location():
 @pytest.mark.parametrize(
     "node",
     [
-        ConstDecl(name="C", type=u8(), value=IntLiteral(value=1)),  # not a struct member
-        Field(name="f", type=IntLiteral(value=1)),  # type is not a TypeRef
-        Field(name="f", type=u8(), expect=Binary(op="==", left=IntLiteral(value=1), right=IntLiteral(value=1))),
-        Field(name="f", type=u8(), expect=IntLiteral(value=True)),  # bool is not an int
-        Field(name="f", type=u8(), endian="big"),
+        ConstDecl(name="C", type=u8(), value=IntLiteral(value=1)),
+        Field(name="f", type=IntLiteral(value=1)),  # ty: ignore[invalid-argument-type]
+        Field(
+            name="f",
+            type=u8(),
+            expect=Binary(op="==", left=IntLiteral(value=1), right=IntLiteral(value=1)),  # ty: ignore[invalid-argument-type]
+        ),
+        Field(name="f", type=u8(), expect=IntLiteral(value=True)),
+        Field(name="f", type=u8(), endian="big"),  # ty: ignore[invalid-argument-type]
     ],
 )
 def test_attributes_must_have_their_annotated_type(build, node):
@@ -111,7 +126,9 @@ def test_reference_names_must_be_identifiers(build):
 
 _CLAUSES = {
     "expect": lambda: IntLiteral(value=1),
-    "where": lambda: Binary(op=BinaryOp.GT, left=Builtin(value=BuiltinValue.VALUE), right=IntLiteral(value=0)),
+    "where": lambda: Binary(
+        op=BinaryOp.GT, left=Builtin(value=BuiltinValue.VALUE), right=IntLiteral(value=0)
+    ),
     "size": lambda: IntLiteral(value=4),
     "switch": lambda: Switch(
         discriminant=Name(name="kind"),
@@ -143,10 +160,15 @@ def test_conflicting_field_clauses(build, a, b):
     if "repeat" in (a, b):
         field_type = ArrayType(element=u8())
     elif "size" in (a, b):
-        field_type = NamedType(name="T")  # `size` on an integer is ir.size-not-allowed
+        field_type = NamedType(name="T")
     else:
         field_type = u8()
-    field = Field(name="f", type=field_type, **{a: _CLAUSES[a](), b: _CLAUSES[b]()})
+
+    field = Field(name="f", type=field_type)
+
+    setattr(field, a, _CLAUSES[a]())
+    setattr(field, b, _CLAUSES[b]())
+
     assert codes(build(field)) == ["ir.modifier-conflict"]
 
 
@@ -168,7 +190,9 @@ def test_switch_needs_a_case(build):
 
 def test_checksum_covers_a_field(build):
     checksum = Checksum(algorithm="crc32", covers=[])
-    assert codes(build(Field(name="crc", type=IntType(kind=IntKind.U32), checksum=checksum))) == ["ir.empty-covers"]
+    assert codes(build(Field(name="crc", type=IntType(kind=IntKind.U32), checksum=checksum))) == [
+        "ir.empty-covers"
+    ]
 
 
 def test_unary_minus(build):
@@ -177,8 +201,18 @@ def test_unary_minus(build):
 
 
 def test_bitfield_member_cannot_have_expect_and_where(located):
-    member = BitfieldMember(name="m", width=IntLiteral(value=8), expect=IntLiteral(value=0), where=_CLAUSES["where"]())
-    bitfield = BitfieldDecl(name="B", storage=IntKind.U8, bit_order=BitOrder.MSB_FIRST, members=[member])
+    member = BitfieldMember(
+        name="m",
+        width=IntLiteral(value=8),
+        expect=IntLiteral(value=0),
+        where=where_clause(),
+    )
+    bitfield = BitfieldDecl(
+        name="B",
+        storage=IntKind.U8,
+        bit_order=BitOrder.MSB_FIRST,
+        members=[member],
+    )
     assert codes(located(Module(declarations=[bitfield]))) == ["ir.modifier-conflict"]
 
 
@@ -186,7 +220,7 @@ def test_repeat_needs_an_array_without_count(build):
     field = Field(
         name="f",
         type=ArrayType(element=u8(), count=IntLiteral(value=4)),
-        repeat=Repeat(kind=RepeatKind.WHILE, condition=_CLAUSES["where"]()),
+        repeat=Repeat(kind=RepeatKind.WHILE, condition=where_clause()),
     )
     assert codes(build(field)) == ["ir.repeat-array"]
 

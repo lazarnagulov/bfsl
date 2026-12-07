@@ -151,12 +151,18 @@ class _Checker:
                 self.check_field(node, location)
             case BitfieldMember(expect=Node(), where=Node()):
                 self.report(
-                    location, "ir.modifier-conflict", f"bitfield member '{node.name}' cannot combine `expect` and `where`"
+                    location,
+                    "ir.modifier-conflict",
+                    f"bitfield member '{node.name}' cannot combine `expect` and `where`",
                 )
             case ArrayType():
                 self.check_array(node, parent, location)
             case StringLiteral() if not (isinstance(parent, Call) and parent.function in _STRING_FUNCTIONS):
-                self.report(location, "ir.string-literal", "a string literal is only allowed as the argument of hex or ascii")
+                self.report(
+                    location,
+                    "ir.string-literal",
+                    "a string literal is only allowed as the argument of hex or ascii",
+                )
             case Switch(cases=[]):
                 self.report(location, "ir.empty-switch", "a `switch` needs at least one case")
             case Checksum(covers=[]):
@@ -185,7 +191,7 @@ class _Checker:
             self.report(
                 location,
                 "ir.repeat-array",
-                f"field '{node.name}' uses `while`/`until`, so its type must be an array without a count (T[])",
+                f"field '{node.name}' uses `while`/`until`, so its type must be an array without a count",
             )
         if open_array and node.repeat is None:
             self.report(
@@ -196,10 +202,14 @@ class _Checker:
 
     def check_array(self, node: ArrayType, parent: Node | None, location: SourceLocation | None) -> None:
         if node.count is None and not (isinstance(parent, Field) and parent.type is node):
-            self.report(location, "ir.repeat-array", "an array without a count is only allowed as the type of a field")
+            self.report(
+                location, "ir.repeat-array", "an array without a count is only allowed as the type of a field"
+            )
         # A non-TypeRef element is already reported as ir.node-type.
         if isinstance(node.element, TypeRef) and not isinstance(node.element, (IntType, NamedType)):
-            self.report(location, "ir.array-element", "array elements must be an integer type or a named type")
+            self.report(
+                location, "ir.array-element", "array elements must be an integer type or a named type"
+            )
 
 
 @functools.cache

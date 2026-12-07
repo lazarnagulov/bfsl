@@ -30,7 +30,9 @@ class Diagnostic:
     code: str | None = None
 
     @classmethod
-    def error(cls, message: str, location: SourceLocation | None = None, code: str | None = None) -> Diagnostic:
+    def error(
+        cls, message: str, location: SourceLocation | None = None, code: str | None = None
+    ) -> Diagnostic:
         return cls(Severity.ERROR, message, location, code)
 
     def __str__(self) -> str:
