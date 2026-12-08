@@ -7,6 +7,7 @@ add_library(bfsl-c-runtime STATIC
     src/status.c
     src/cursor.c
     src/vec.c
+    src/crc32.c
 )
 
 if(WIN32)
