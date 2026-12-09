@@ -94,10 +94,15 @@ bfsl_status bfsl_crc32_reader_range(
     
     void* data = malloc((size_t)length);
     if (data == NULL) return BFSL_ERR_OUT_OF_MEMORY;
-    bfsl_status status = bfsl_reader_read(reader, offset, data, length, NULL);
+	size_t bytes_read = 0;
+    bfsl_status status = bfsl_reader_read(reader, offset, data, length, &bytes_read);
     if (status != BFSL_OK) goto defer;
+	if (bytes_read != length) {
+		status = BFSL_ERR_TRUNCATED;
+		goto defer;
+	}
 
-    *out_crc = bfsl_crc32_update(*out_crc, data, length);
+	*out_crc = bfsl_crc32_update(*out_crc, data, length);
     *out_crc = bfsl_crc32_finalize(*out_crc);
     status = BFSL_OK;
 defer:
