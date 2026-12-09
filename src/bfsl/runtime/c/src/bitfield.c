@@ -17,6 +17,9 @@ bool bfsl_extract_bits(
     if (!out || width == 0 || width > 64 || storage_bits == 0 || storage_bits > 64)
         return false;
 
+    if (width > storage_bits || bit_offset > storage_bits - width)
+        return false;
+    
     uint64_t storage_val = raw & bfsl_bitfield__mask_width(storage_bits);
     uint8_t shift_right = bit_order == BFSL_BIT_ORDER_LSB
         ? bit_offset
