@@ -4,6 +4,7 @@ from pathlib import Path
 from bfsl.frontends.uml.adapter import MDZIP_MODEL_ENTRY, UmlResult, load_uml, translate_xmi
 from bfsl.ir import (
     ArrayType,
+    Binary,
     BitfieldDecl,
     BitOrder,
     ConstDecl,
@@ -197,3 +198,82 @@ def test_reports_bad_switch_case() -> None:
 def test_reports_invalid_xml() -> None:
     result = translate_xmi("<not xml", file="bad.xmi")
     assert codes(result) == ["uml.xml"]
+
+
+def test_class_owned_association_end_is_a_field() -> None:
+    # A composition Header -> File drawn in a diagram: the end is an ownedAttribute of File that
+    # points at an Association, and the Association lists it as a memberEnd.
+    end = (
+        "<ownedAttribute xmi:type='uml:Property' xmi:id='end' name='header' type='h' "
+        "aggregation='composite' association='as'/>"
+    )
+    association = (
+        "<packagedElement xmi:type='uml:Association' xmi:id='as'>"
+        "<memberEnd xmi:idref='end'/><memberEnd xmi:idref='other'/>"
+        "<ownedEnd xmi:type='uml:Property' xmi:id='other' type='c' association='as'/>"
+        "</packagedElement>"
+    )
+    result = xmi(
+        cls("h", "Header", prop("a", "v", "u8"))
+        + cls("c", "File", prop("b", "magic", "u8") + end)
+        + association,
+        "<BFSL:BFSLStruct base_Class='h'/><BFSL:BFSLField base_Property='a'/>"
+        "<BFSL:BFSLFormat base_Class='c'/><BFSL:BFSLField base_Property='b'/>"
+        "<BFSL:BFSLField base_Property='end'/>",
+    )
+    assert result.diagnostics == []
+    assert check_invariants(result.module) == []
+    file_decl = result.module.declarations[1]
+    assert isinstance(file_decl, FormatDecl)
+    assert [m.name for m in file_decl.members if isinstance(m, Field)] == ["magic", "header"]
+    header = file_decl.members[1]
+    assert isinstance(header, Field) and isinstance(header.type, NamedType) and header.type.name == "Header"
+    assert header.loc is not None and header.loc.element == "end"
+
+
+def rule(rid: str, constrained: str, body: str) -> str:
+    return (
+        f"<ownedRule xmi:type='uml:Constraint' xmi:id='{rid}'><constrainedElement xmi:idref='{constrained}'/>"
+        f"<specification xmi:type='uml:OpaqueExpression' xmi:id='{rid}_spec'>"
+        f"<body>{body}</body></specification>"
+        "</ownedRule>"
+    )
+
+
+def test_constraints_keep_owned_rule_order() -> None:
+    # The stereotype applications are written in the opposite order to the ownedRule elements.
+    rules = rule("r1", "c", "a == 1") + rule("r2", "c", "a == 2") + rule("r3", "c", "size_of(Self) == 1")
+    result = xmi(
+        cls("c", "S", prop("a", "a", "u8") + rules),
+        "<BFSL:BFSLAssertion base_Constraint='r3'/>"
+        "<BFSL:BFSLValidation base_Constraint='r2'/><BFSL:BFSLValidation base_Constraint='r1'/>"
+        "<BFSL:BFSLStruct base_Class='c'/><BFSL:BFSLField base_Property='a'/>",
+    )
+    assert result.diagnostics == []
+    (struct,) = result.module.declarations
+    assert isinstance(struct, StructDecl)
+    assert [
+        v.right.value for v in struct.validations if isinstance(v, Binary) and isinstance(v.right, IntLiteral)
+    ] == [
+        1,
+        2,
+    ]
+    assert len(struct.assertions) == 1
+    assert struct.validations[0].loc is not None and struct.validations[0].loc.element == "r1"
+
+
+def test_constraint_owned_elsewhere_applies_to_constrained_element() -> None:
+    result = xmi(
+        cls("c", "S", prop("a", "a", "u8")) + cls("k", "Rules", rule("r1", "c", "a != 0")),
+        "<BFSL:BFSLStruct base_Class='c'/><BFSL:BFSLField base_Property='a'/>"
+        "<BFSL:BFSLValidation base_Constraint='r1'/>",
+    )
+    (struct,) = result.module.declarations
+    assert isinstance(struct, StructDecl) and len(struct.validations) == 1
+
+
+def test_reports_two_stereotypes_on_one_element() -> None:
+    result = xmi(cls("c", "S", ""), "<BFSL:BFSLStruct base_Class='c'/><BFSL:BFSLFormat base_Class='c'/>")
+    assert codes(result) == ["uml.stereotype-conflict"]
+    (decl,) = result.module.declarations
+    assert isinstance(decl, StructDecl)

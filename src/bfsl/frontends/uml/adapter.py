@@ -106,22 +106,25 @@ def _namespace(tag: str) -> str:
     return tag[1:].split("}", 1)[0] if tag.startswith("{") else ""
 
 
-class _Translator:
-    def __init__(self, root: ElementTree.Element, file: str | None) -> None:
+_CONSTRAINT_STEREOTYPES = ("BFSLValidation", "BFSLAssertion")
+
+
+class _XmiDocument:
+    """Index of an XMI document: elements by ``xmi:id``, BFSL stereotype applications and their
+    tagged values, and the constraints of each element. Knows XMI, not the IR."""
+
+    def __init__(self, root: ElementTree.Element) -> None:
         self.root = root
-        self.file = file
         self.xmi = _namespace(root.tag)
-        self.diagnostics: list[Diagnostic] = []
         self.by_id: dict[str, ElementTree.Element] = {}
         self.parent: dict[ElementTree.Element, ElementTree.Element] = {}
         # xmi:id of a model element -> (stereotype name, stereotype application element)
         self.stereotypes: dict[str, tuple[str, ElementTree.Element]] = {}
+        # xmi:id of a constrained element -> its BFSL constraints, in document order
+        self.constraints: dict[str, list[ElementTree.Element]] = {}
+        # (element, existing stereotype, ignored stereotype) for elements with two BFSL stereotypes
+        self.conflicts: list[tuple[ElementTree.Element | None, str, str]] = []
         self._index()
-
-    # --- reading the XMI -------------------------------------------------------------------
-
-    def attr(self, element: ElementTree.Element, name: str) -> str | None:
-        return element.get(f"{{{self.xmi}}}{name}")
 
     def _index(self) -> None:
         for parent in self.root.iter():
@@ -139,17 +142,48 @@ class _Translator:
             if base is None:
                 continue
             if base in self.stereotypes and self.stereotypes[base][0] != stereotype:
-                self.error(
-                    self.by_id.get(base),
-                    f"element has both «{self.stereotypes[base][0]}» and «{stereotype}»",
-                    "uml.stereotype-conflict",
-                )
+                self.conflicts.append((self.by_id.get(base), self.stereotypes[base][0], stereotype))
                 continue
             self.stereotypes[base] = (stereotype, application)
+        # Walk the model (not the applications) so constraints keep their ownedRule order.
+        for element in self.root.iter():
+            if self.stereotype_of(element) not in _CONSTRAINT_STEREOTYPES:
+                continue
+            constrained = self._constrained(element)
+            constrained_id = self.attr(constrained, "id") if constrained is not None else None
+            if constrained_id is not None:
+                self.constraints.setdefault(constrained_id, []).append(element)
+
+    def _constrained(self, constraint: ElementTree.Element) -> ElementTree.Element | None:
+        """The element a constraint applies to: its ``constrainedElement``, else its owner."""
+        for ref in self.children(constraint, "constrainedElement"):
+            ref_id = self.attr(ref, "idref")
+            if ref_id is not None and ref_id in self.by_id:
+                return self.by_id[ref_id]
+        return self.parent.get(constraint)
+
+    def attr(self, element: ElementTree.Element, name: str) -> str | None:
+        """An attribute in the XMI namespace, such as ``xmi:id``."""
+        return element.get(f"{{{self.xmi}}}{name}")
+
+    def element_id(self, element: ElementTree.Element | None) -> str | None:
+        return self.attr(element, "id") if element is not None else None
+
+    def get(self, element_id: str) -> ElementTree.Element | None:
+        return self.by_id.get(element_id)
+
+    def children(self, element: ElementTree.Element, tag: str) -> Iterator[ElementTree.Element]:
+        return (child for child in element if child.tag == tag)
+
+    def name(self, element: ElementTree.Element | None) -> str:
+        return element.get("name", "") if element is not None else ""
+
+    def _application(self, element: ElementTree.Element) -> tuple[str, ElementTree.Element] | None:
+        element_id = self.attr(element, "id")
+        return self.stereotypes.get(element_id) if element_id is not None else None
 
     def stereotype_of(self, element: ElementTree.Element) -> str | None:
-        element_id = self.attr(element, "id")
-        entry = self.stereotypes.get(element_id) if element_id is not None else None
+        entry = self._application(element)
         return entry[0] if entry else None
 
     def tag(self, element: ElementTree.Element, name: str) -> str | None:
@@ -160,8 +194,7 @@ class _Translator:
     def tags(self, element: ElementTree.Element, name: str) -> list[str]:
         """All values of a tagged value (MagicDraw writes single values as attributes and
         multiple values as child elements)."""
-        element_id = self.attr(element, "id")
-        entry = self.stereotypes.get(element_id) if element_id is not None else None
+        entry = self._application(element)
         if entry is None:
             return []
         application = entry[1]
@@ -169,10 +202,10 @@ class _Translator:
             return [application.attrib[name]]
         return [child.text or "" for child in application if _local(child.tag) == name]
 
-    def tag_refs(self, element: ElementTree.Element, name: str) -> list[ElementTree.Element]:
-        """The elements referenced by a reference-typed tagged value."""
-        element_id = self.attr(element, "id")
-        entry = self.stereotypes.get(element_id) if element_id is not None else None
+    def tag_ref_ids(self, element: ElementTree.Element, name: str) -> list[str]:
+        """The ``xmi:id`` values of a reference-typed tagged value (an attribute listing ids, or
+        child elements with ``xmi:idref``)."""
+        entry = self._application(element)
         if entry is None:
             return []
         application = entry[1]
@@ -180,22 +213,17 @@ class _Translator:
         ids += [
             ref for child in application if _local(child.tag) == name if (ref := self.attr(child, "idref"))
         ]
-        found = []
-        for ref_id in ids:
-            target = self.by_id.get(ref_id)
-            if target is None:
-                self.error(
-                    element, f"tag '{name}' refers to a missing element {ref_id}", "uml.missing-reference"
-                )
-            else:
-                found.append(target)
-        return found
+        return ids
 
-    def children(self, element: ElementTree.Element, tag: str) -> Iterator[ElementTree.Element]:
-        return (child for child in element if child.tag == tag)
+    def constraints_of(self, element: ElementTree.Element) -> list[ElementTree.Element]:
+        element_id = self.attr(element, "id")
+        return self.constraints.get(element_id, []) if element_id is not None else []
 
-    def name(self, element: ElementTree.Element | None) -> str:
-        return element.get("name", "") if element is not None else ""
+    def constraint_body(self, constraint: ElementTree.Element) -> str | None:
+        return next(
+            (b.text for spec in self.children(constraint, "specification") for b in spec.iter("body")),
+            None,
+        )
 
     def type_name(self, prop: ElementTree.Element) -> str | None:
         """The name of a property's UML type, whether local (``type`` attribute) or in a
@@ -216,14 +244,37 @@ class _Translator:
                 return extension.get("referentPath", "").rsplit("::", 1)[-1]
         return None
 
+
+class _Translator:
+    """Maps the BFSL elements of an indexed XMI document to IR nodes."""
+
+    def __init__(self, root: ElementTree.Element, file: str | None) -> None:
+        self.doc = _XmiDocument(root)
+        self.file = file
+        self.diagnostics: list[Diagnostic] = []
+        for element, existing, ignored in self.doc.conflicts:
+            self.error(element, f"element has both «{existing}» and «{ignored}»", "uml.stereotype-conflict")
+
+    def tag_refs(self, element: ElementTree.Element, name: str) -> list[ElementTree.Element]:
+        """The elements referenced by a reference-typed tagged value."""
+        found = []
+        for ref_id in self.doc.tag_ref_ids(element, name):
+            target = self.doc.get(ref_id)
+            if target is None:
+                self.error(
+                    element, f"tag '{name}' refers to a missing element {ref_id}", "uml.missing-reference"
+                )
+            else:
+                found.append(target)
+        return found
+
     # --- diagnostics and locations ---------------------------------------------------------
 
     def location(self, element: ElementTree.Element | None) -> SourceLocation:
-        element_id = self.attr(element, "id") if element is not None else None
-        return SourceLocation(self.file, element=element_id)
+        return SourceLocation(self.file, element=self.doc.element_id(element))
 
     def error(self, element: ElementTree.Element | None, message: str, code: str) -> None:
-        name = self.name(element)
+        name = self.doc.name(element)
         prefix = f"'{name}': " if name else ""
         self.diagnostics.append(Diagnostic.error(prefix + message, self.location(element), code))
 
@@ -237,7 +288,7 @@ class _Translator:
     def expression(self, element: ElementTree.Element, tag: str, text: str | None = None) -> Expr | None:
         """Parse the expression in a tagged value; ``None`` (and a diagnostic) if it is invalid."""
         if text is None:
-            text = self.tag(element, tag)
+            text = self.doc.tag(element, tag)
         if text is None:
             return None
         try:
@@ -247,9 +298,9 @@ class _Translator:
             return None
 
     def required(self, element: ElementTree.Element, tag: str) -> str | None:
-        value = self.tag(element, tag)
+        value = self.doc.tag(element, tag)
         if value is None or not value.strip():
-            stereotype = self.stereotype_of(element)
+            stereotype = self.doc.stereotype_of(element)
             self.error(element, f"«{stereotype}» needs a value for tag '{tag}'", "uml.missing-tag")
             return None
         return value
@@ -257,7 +308,7 @@ class _Translator:
     def enum_tag[E: (Endian, IntKind, BitOrder, RepeatKind)](
         self, element: ElementTree.Element, tag: str, kind: type[E], required: bool = False
     ) -> E | None:
-        value = self.required(element, tag) if required else self.tag(element, tag)
+        value = self.required(element, tag) if required else self.doc.tag(element, tag)
         if value is None:
             return None
         try:
@@ -270,8 +321,8 @@ class _Translator:
 
     def translate(self) -> UmlResult:
         declarations: list[Decl] = []
-        for element in self.root.iter():
-            stereotype = self.stereotype_of(element)
+        for element in self.doc.root.iter():
+            stereotype = self.doc.stereotype_of(element)
             if stereotype not in _DECLARATION_STEREOTYPES:
                 continue
             decl = self.declaration(element, stereotype)
@@ -281,7 +332,7 @@ class _Translator:
         return UmlResult(module, self.diagnostics)
 
     def declaration(self, element: ElementTree.Element, stereotype: str) -> Decl | None:
-        name = self.name(element)
+        name = self.doc.name(element)
         match stereotype:
             case "BFSLFormat" | "BFSLStruct":
                 cls = FormatDecl if stereotype == "BFSLFormat" else StructDecl
@@ -295,10 +346,10 @@ class _Translator:
                 )
             case "BFSLUnion":
                 alternatives = []
-                for prop in self.children(element, "ownedAttribute"):
+                for prop in self.doc.children(element, "ownedAttribute"):
                     alt_type = self.base_type(prop)
                     if alt_type is not None:
-                        alternative = UnionAlternative(name=self.name(prop), type=alt_type)
+                        alternative = UnionAlternative(name=self.doc.name(prop), type=alt_type)
                         alternatives.append(self.located(alternative, prop))
                 return UnionDecl(name=name, alternatives=alternatives)
             case "BFSLBitfield":
@@ -306,7 +357,7 @@ class _Translator:
                 bit_order = self.enum_tag(element, "bitOrder", BitOrder, required=True)
                 members = [
                     member
-                    for prop in self.children(element, "ownedAttribute")
+                    for prop in self.doc.children(element, "ownedAttribute")
                     if (member := self.bit_member(prop))
                 ]
                 if storage is None or bit_order is None:
@@ -314,9 +365,9 @@ class _Translator:
                 return BitfieldDecl(name=name, storage=storage, bit_order=bit_order, members=members)
             case "BFSLEnum":
                 underlying = self.enum_tag(element, "underlying", IntKind, required=True)
-                is_open = (self.tag(element, "open") or "false").strip().lower() == "true"
+                is_open = (self.doc.tag(element, "open") or "false").strip().lower() == "true"
                 members = [
-                    m for lit in self.children(element, "ownedLiteral") if (m := self.enum_member(lit))
+                    m for lit in self.doc.children(element, "ownedLiteral") if (m := self.enum_member(lit))
                 ]
                 if underlying is None:
                     return None
@@ -331,7 +382,7 @@ class _Translator:
 
     def base_type(self, prop: ElementTree.Element) -> TypeRef | None:
         """The IR type of a property, from its UML type (``bytes`` needs the ``length`` tag)."""
-        type_name = self.type_name(prop)
+        type_name = self.doc.type_name(prop)
         if not type_name:
             self.error(prop, "attribute has no type", "uml.missing-type")
             return None
@@ -344,8 +395,8 @@ class _Translator:
 
     def members(self, element: ElementTree.Element) -> list[Field | Padding]:
         members: list[Field | Padding] = []
-        for prop in self.children(element, "ownedAttribute"):
-            stereotype = self.stereotype_of(prop)
+        for prop in self.doc.children(element, "ownedAttribute"):
+            stereotype = self.doc.stereotype_of(prop)
             if stereotype == "BFSLConst":
                 continue  # translated as a top-level constant
             if stereotype not in _MEMBER_STEREOTYPES:
@@ -368,24 +419,24 @@ class _Translator:
         field_type = self.base_type(prop)
         if field_type is None:
             return None
-        if self.tag(prop, "length") is not None and not isinstance(field_type, BytesType):
+        if self.doc.tag(prop, "length") is not None and not isinstance(field_type, BytesType):
             self.error(prop, "tag 'length' is only for fields of type bytes", "uml.unused-tag")
         result = Field(
-            name=self.name(prop),
+            name=self.doc.name(prop),
             type=field_type,
             endian=self.enum_tag(prop, "endian", Endian),
             condition=self.expression(prop, "condition"),
         )
         if stereotype == "BFSLChecksum":
             algorithm = self.required(prop, "algorithm")
-            covers = [Ref(name=self.name(target)) for target in self.tag_refs(prop, "covers")]
+            covers = [Ref(name=self.doc.name(target)) for target in self.tag_refs(prop, "covers")]
             if algorithm is not None:
                 result.checksum = Checksum(algorithm=algorithm, covers=covers)
             return result
         result.size = self.expression(prop, "size")
         result.expect = self.expression(prop, "expect")
         result.where = self.expression(prop, "where")
-        count = self.tag(prop, "count")
+        count = self.doc.tag(prop, "count")
         repeat_kind = self.enum_tag(prop, "repeatKind", RepeatKind)
         if count is not None or repeat_kind is not None:
             count_expr = self.expression(prop, "count", count) if count is not None else None
@@ -398,9 +449,9 @@ class _Translator:
         return result
 
     def switch(self, prop: ElementTree.Element) -> Switch | None:
-        cases_text = self.tags(prop, "switchCases")
-        default = self.tag(prop, "switchDefault")
-        if self.tag(prop, "switchOn") is None:
+        cases_text = self.doc.tags(prop, "switchCases")
+        default = self.doc.tag(prop, "switchDefault")
+        if self.doc.tag(prop, "switchOn") is None:
             if cases_text or default is not None:
                 self.error(prop, "switch cases need the tag 'switchOn'", "uml.missing-tag")
             return None
@@ -425,14 +476,14 @@ class _Translator:
         )
 
     def bit_member(self, prop: ElementTree.Element) -> BitfieldMember | None:
-        if self.stereotype_of(prop) != "BFSLBitfieldMember":
+        if self.doc.stereotype_of(prop) != "BFSLBitfieldMember":
             self.error(prop, "a bitfield attribute needs «BFSLBitfieldMember»", "uml.missing-stereotype")
             return None
         width = self.expression(prop, "width", self.required(prop, "width"))
         if width is None:
             return None
         member = BitfieldMember(
-            name=self.name(prop),
+            name=self.doc.name(prop),
             width=width,
             expect=self.expression(prop, "expect"),
             where=self.expression(prop, "where"),
@@ -440,7 +491,7 @@ class _Translator:
         return self.located(member, prop)
 
     def enum_member(self, literal: ElementTree.Element) -> EnumMember | None:
-        if self.stereotype_of(literal) != "BFSLEnumValue":
+        if self.doc.stereotype_of(literal) != "BFSLEnumValue":
             self.error(
                 literal, "an enum literal needs «BFSLEnumValue» with a value", "uml.missing-stereotype"
             )
@@ -448,35 +499,19 @@ class _Translator:
         value = self.expression(literal, "value", self.required(literal, "value"))
         if value is None:
             return None
-        return self.located(EnumMember(name=self.name(literal), value=value), literal)
+        return self.located(EnumMember(name=self.doc.name(literal), value=value), literal)
 
     def constraints(self, element: ElementTree.Element) -> tuple[list[Expr], list[Expr]]:
-        """``«BFSLValidation»`` and ``«BFSLAssertion»`` constraints owned by or constraining ``element``."""
+        """``«BFSLValidation»`` and ``«BFSLAssertion»`` constraints of ``element``, in model order."""
         validations: list[Expr] = []
         assertions: list[Expr] = []
-        for constraint_id, (stereotype, _) in self.stereotypes.items():
-            if stereotype not in ("BFSLValidation", "BFSLAssertion"):
-                continue
-            constraint = self.by_id.get(constraint_id)
-            if constraint is None or self.constrained(constraint) is not element:
-                continue
-            body = next(
-                (b.text for spec in self.children(constraint, "specification") for b in spec.iter("body")),
-                None,
-            )
+        for constraint in self.doc.constraints_of(element):
+            body = self.doc.constraint_body(constraint)
             if not body or not body.strip():
                 self.error(constraint, "constraint has no body expression", "uml.missing-tag")
                 continue
             expr = self.expression(constraint, "specification", body)
             if expr is not None:
-                target = validations if stereotype == "BFSLValidation" else assertions
+                target = validations if self.doc.stereotype_of(constraint) == "BFSLValidation" else assertions
                 target.append(self.located(expr, constraint))
         return validations, assertions
-
-    def constrained(self, constraint: ElementTree.Element) -> ElementTree.Element | None:
-        """The element a constraint applies to: its ``constrainedElement``, else its owner."""
-        for ref in self.children(constraint, "constrainedElement"):
-            ref_id = self.attr(ref, "idref")
-            if ref_id is not None and ref_id in self.by_id:
-                return self.by_id[ref_id]
-        return self.parent.get(constraint)
