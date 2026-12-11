@@ -1,0 +1,12 @@
+#ifndef BFSL_{{ upper_name }}_CONSTS_H
+#define BFSL_{{ upper_name }}_CONSTS_H
+
+{% for const in constants %}
+{% if const.c_expr is not none %}
+#define {{ const.macro_name }} {{ const.c_expr }}
+{% else %}
+/* TODO: {{ const.macro_name }} ({{ const.raw_kind }}) pending semantic/constant evaluation */
+{% endif %}
+{% endfor %}
+
+#endif // BFSL_{{ upper_name }}_CONSTS_H
