@@ -1,0 +1,12 @@
+{% for union in unions %}
+typedef union {{ union.c_type_name }} {
+{% for alt in union.alternatives %}
+    /* TODO: {{ alt.name }} ({{ alt.ir_type_kind }}) */
+    uint8_t {{ alt.c_field_name }}_placeholder;
+{% endfor %}
+} {{ union.c_type_name }};
+
+bfsl_status {{ union.read_fn_name }}(bfsl_cursor* cursor, {{ union.c_type_name }}* out);
+void {{ union.free_fn_name }}({{ union.c_type_name }}* value);
+
+{% endfor %}

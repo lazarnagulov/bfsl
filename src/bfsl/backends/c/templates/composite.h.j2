@@ -1,0 +1,17 @@
+{% for comp in structs + formats %}
+/* {{ "format" if comp.is_format else "struct" }} {{ comp.name }} (endian: {{ comp.declared_endian or "inherited" }}) */
+typedef struct {{ comp.c_type_name }} {
+{% if comp.members %}
+{% for mem in comp.members %}
+    /* {{ mem.kind }} {{ mem.name }}: {{ mem.ir_type_kind }} */
+    uint8_t {{ mem.c_name }}_placeholder;
+{% endfor %}
+{% else %}
+    uint8_t _empty;
+{% endif %}
+} {{ comp.c_type_name }};
+
+bfsl_status {{ comp.read_fn_name }}(bfsl_cursor* cursor, {{ comp.c_type_name }}* out);
+void {{ comp.free_fn_name }}({{ comp.c_type_name }}* value);
+
+{% endfor %}
