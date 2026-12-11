@@ -1,11 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(bfsl-c-runtime VERSION 0.2.0 LANGUAGES C)
+project(bfsl-c-runtime VERSION 0.1.0 LANGUAGES C)
 
 add_library(bfsl-c-runtime STATIC
     src/status.c
     src/reader.c
     src/cursor.c
+    src/bitfield.c
     src/vec.c
     src/crc32.c
 )
