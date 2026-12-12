@@ -1,0 +1,19 @@
+
+PROJECT_NAME       = "BFSL C Runtime"
+OUTPUT_DIRECTORY   = docs/
+
+INPUT              = include/bfsl
+FILE_PATTERNS      = *.h
+RECURSIVE          = YES
+
+EXTRACT_ALL        = YES
+
+GENERATE_HTML      = YES
+GENERATE_LATEX     = YES
+
+HAVE_DOT           = YES
+CALL_GRAPH         = YES
+CALLER_GRAPH       = YES
+
+WARNINGS           = YES
+WARN_IF_UNDOCUMENTED = NO

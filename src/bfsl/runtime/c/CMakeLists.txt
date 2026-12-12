@@ -7,6 +7,7 @@ add_library(bfsl-c-runtime STATIC
     src/reader.c
     src/cursor.c
     src/bitfield.c
+    src/diag.c
     src/vec.c
     src/crc32.c
 )
