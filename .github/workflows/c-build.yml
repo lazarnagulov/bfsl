@@ -1,0 +1,73 @@
+
+name: C Build
+
+on:
+  push:
+    branches: ["main", "develop"]
+    paths:
+      - "**/*.c"
+      - "**/*.h"
+      - "**/*.cmake"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - ".github/workflows/c-build.yml"
+  pull_request:
+    branches: ["main", "develop"]
+    paths:
+      - "**/*.c"
+      - "**/*.h"
+      - "**/*.cmake"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - ".github/workflows/c-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }} / ${{ matrix.compiler }})
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: GCC
+            cc: gcc
+
+          - os: ubuntu-latest
+            compiler: Clang
+            cc: clang
+
+          - os: windows-latest
+            compiler: MSVC
+            cc: cl
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC
+        if: matrix.compiler == 'MSVC'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install toolchain (act only)
+        if: ${{ env.ACT }}
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake build-essential clang ninja-build
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DBFSL_RUNTIME_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Debug --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Debug --output-on-failure
