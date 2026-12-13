@@ -3,40 +3,40 @@ Expression:
 ;
 
 Or:
-    operands+=And (operators+='||' operands+=And)*
+    operands=And (operators='||' operands=And)*
 ;
 
 And:
-    operands+=Comparison (operators+='&&' operands+=Comparison)*
+    operands=Comparison (operators='&&' operands=Comparison)*
 ;
 
 // NOTE: comparisons cannot be chained: a < b < c is a syntax error.
 Comparison:
-    operands+=BitOr (operators+=ComparisonOperator operands+=BitOr)?
+    left=BitOr (operator=ComparisonOperator right=BitOr)?
 ;
 
 BitOr:
-    operands+=BitXor (operators+=BitOrOperator operands+=BitXor)*
+    operands=BitXor (operators=BitOrOperator operands=BitXor)*
 ;
 
 BitXor:
-    operands+=BitAnd (operators+='^' operands+=BitAnd)*
+    operands=BitAnd (operators='^' operands=BitAnd)*
 ;
 
 BitAnd:
-    operands+=Shift (operators+=BitAndOperator operands+=Shift)*
+    operands=Shift (operators=BitAndOperator operands=Shift)*
 ;
 
 Shift:
-    operands+=Additive (operators+=ShiftOperator operands+=Additive)*
+    operands=Additive (operators=ShiftOperator operands=Additive)*
 ;
 
 Additive:
-    operands+=Multiplicative (operators+=AdditiveOperator operands+=Multiplicative)*
+    operands=Multiplicative (operators=AdditiveOperator operands=Multiplicative)*
 ;
 
 Multiplicative:
-    operands+=Prefix (operators+=MultiplicativeOperator operands+=Prefix)*
+    operands=Prefix (operators=MultiplicativeOperator operands=Prefix)*
 ;
 
 Prefix:
@@ -49,7 +49,7 @@ Unary:
 
 
 MemberAccess:
-    operand=Primary ('.' members+=Identifier)* // e.g. flags.ack, $last.kind, OptionKind.END
+    operand=Primary ('.' members=Identifier)* // e.g. flags.ack, $last.kind, OptionKind.END
 ;
 
 Primary:

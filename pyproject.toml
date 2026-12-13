@@ -24,6 +24,9 @@ dev = [
 [project.scripts]
 bfsl = "bfsl.cli:main"
 
+[project.entry-points.textx_languages]
+bfsl = "bfsl.frontends.text:bfsl_language"
+
 [tool.ruff]
 line-length = 110
 target-version = "py313"

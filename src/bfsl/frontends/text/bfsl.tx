@@ -17,7 +17,12 @@ TypeDecl:
 ;
 
 ConstDecl:
-    'const' name=Identifier ':' type=TypeRef '=' value=Expression ';'
+    'const' name=Identifier ':' type=ConstType '=' value=Expression ';'
+;
+
+// a constant has a primitive type: there is no compile-time value of an array or a struct
+ConstType:
+    IntType | BytesType
 ;
 
 EnumDecl:
@@ -31,7 +36,7 @@ EnumMember:
 ;
 
 BitfieldDecl:
-    'bitfield' name=Identifier ':' storage=IntKind '{'
+    'bitfield' name=Identifier ':' storage=UnsignedKind '{'
         'bit_order' bit_order=BitOrder ';' // every has exactly one bit_order directive, before its members
         members*=BitfieldMember
     '}'
@@ -42,19 +47,22 @@ BitfieldMember:
     ('expect' expect=Expression | 'where' where=Expression)? ';'
 ;
 
+// NOTE: `=` inside a repetition collects a list; `+=` would also accept several expressions
+// in a row, such as `assert a b;`.
 StructDecl:
     'struct' name=Identifier '{'
         ('endian' endian=Endian ';')?
-        (members+=Member | 'assert' assertions+=Expression ';')*
-        ('validate' '{' (validations+=Expression ';')* '}')?
+        (members=Member | 'assert' assertions=Expression ';')*
+        ('validate' '{' (validations=Expression ';')* '}')?
     '}'
 ;
 
+// a format is parsed on its own, so the byte order of all its fields must be known: endian is required
 FormatDecl:
     'format' name=Identifier '{'
-        ('endian' endian=Endian ';')?
-        (members+=Member | 'assert' assertions+=Expression ';')*
-        ('validate' '{' (validations+=Expression ';')* '}')?
+        'endian' endian=Endian ';'
+        (members=Member | 'assert' assertions=Expression ';')*
+        ('validate' '{' (validations=Expression ';')* '}')?
     '}'
 ;
 
@@ -117,8 +125,12 @@ Padding:
 // nested conditional blocks are not part of the initial scope
 Conditional:
     'if' condition=Expression '{'
-        fields*=Field
+        members*=ConditionalMember
     '}'
+;
+
+ConditionalMember:
+    Field | Padding
 ;
 
 TypeRef:
@@ -130,8 +142,9 @@ ArrayType:
     element=ElementType '[' count=Expression? ']'
 ;
 
+// array elements are integers or named types (enum, bitfield, struct, union)
 ElementType:
-    IntType | BytesType | NamedType
+    IntType | NamedType
 ;
 
 IntType:
@@ -143,12 +156,22 @@ BytesType:
     'bytes' '[' length=Expression ']'
 ;
 
+// the name is matched with Identifier (not the default ID), so a keyword is never a type name
 NamedType:
-    ref=[TypeDecl]
+    ref=[TypeDecl:Identifier]
 ;
 
 IntKind:
-    'u8' | 'u16' | 'u32' | 'u64' | 'i8' | 'i16' | 'i32' | 'i64'
+    UnsignedKind | SignedKind
+;
+
+// bitfield storage is always unsigned
+UnsignedKind:
+    'u8' | 'u16' | 'u32' | 'u64'
+;
+
+SignedKind:
+    'i8' | 'i16' | 'i32' | 'i64'
 ;
 
 Endian:

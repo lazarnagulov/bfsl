@@ -23,15 +23,12 @@ jobs:
         with:
           python-version: "3.13"
           cache: "pip"
-          cache-dependency-path: |
-            pyproject.toml
-            src/bfsl/frontends/text/pyproject.toml
+          cache-dependency-path: "pyproject.toml"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-          pip install -e src/bfsl/frontends/text
 
       - name: Run Ruff linter
         run: ruff check .
@@ -52,15 +49,12 @@ jobs:
         with:
           python-version: "3.13"
           cache: "pip"
-          cache-dependency-path: |
-            pyproject.toml
-            src/bfsl/frontends/text/pyproject.toml
+          cache-dependency-path: "pyproject.toml"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-          pip install -e src/bfsl/frontends/text
 
       - name: Run ty typechecker
         run: ty check
@@ -78,15 +72,12 @@ jobs:
         with:
           python-version: "3.13"
           cache: "pip"
-          cache-dependency-path: |
-            pyproject.toml
-            src/bfsl/frontends/text/pyproject.toml
+          cache-dependency-path: "pyproject.toml"
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
-          pip install -e src/bfsl/frontends/text
 
       - name: Run pytest
         run: pytest

@@ -7,7 +7,7 @@ from textx import metamodel_for_language
 
 @pytest.fixture(scope="session")
 def metamodel() -> Any:
-    """The BFSL metamodel, found through the textx_languages entry point of bfsl_lang."""
+    """The BFSL metamodel, found through its textx_languages entry point."""
     return metamodel_for_language("bfsl")
 
 
