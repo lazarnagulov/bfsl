@@ -4,7 +4,7 @@ typedef struct {{ comp.c_type_name }} {
 {% if comp.members %}
 {% for mem in comp.members %}
     /* {{ mem.kind }} {{ mem.name }}: {{ mem.ir_type_kind }} */
-    uint8_t {{ mem.c_name }}_placeholder;
+    uint8_t {{ mem.c_name }}; // TODO: it is a placeholder, update then semantic analysis is done
 {% endfor %}
 {% else %}
     uint8_t _empty;

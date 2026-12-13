@@ -1,5 +1,10 @@
 import enum
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
+from typing import Any
+
+from bfsl.backends.c.steps import Step
+
+_view = dataclass(frozen=True)
 
 
 class MemberKind(enum.StrEnum):
@@ -12,23 +17,30 @@ class CompositeKind(enum.StrEnum):
     FORMAT = "format"
 
 
-@dataclass(frozen=True)
-class ConstantView:
+class View:
+    def template_context(self) -> dict[str, Any]:
+        if not is_dataclass(self):
+            raise TypeError(f"{type(self).__name__} must be a dataclass")
+        return {f.name: getattr(self, f.name) for f in fields(self)}
+
+
+@_view
+class ConstantView(View):
     name: str
     macro_name: str
     c_expr: str | None = None
     raw_kind: str = ""
 
 
-@dataclass(frozen=True)
-class EnumMemberView:
+@_view
+class EnumMemberView(View):
     name: str
     c_name: str
     value_expr: str | None = None
 
 
-@dataclass(frozen=True)
-class EnumView:
+@_view
+class EnumView(View):
     name: str
     c_type_name: str
     c_underlying_type: str
@@ -36,8 +48,8 @@ class EnumView:
     members: list[EnumMemberView] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class BitfieldMemberView:
+@_view
+class BitfieldMemberView(View):
     name: str
     c_field_name: str
     width_kind: str
@@ -45,8 +57,8 @@ class BitfieldMemberView:
     has_where: bool = False
 
 
-@dataclass(frozen=True)
-class BitfieldView:
+@_view
+class BitfieldView(View):
     name: str
     c_type_name: str
     c_storage_type: str
@@ -54,8 +66,8 @@ class BitfieldView:
     members: list[BitfieldMemberView] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class MemberView:
+@_view
+class MemberView(View):
     name: str
     c_name: str
     kind: MemberKind
@@ -69,8 +81,8 @@ class MemberView:
     has_where: bool = False
 
 
-@dataclass(frozen=True)
-class CompositeView:
+@_view
+class CompositeView(View):
     name: str
     c_type_name: str
     read_fn_name: str
@@ -87,15 +99,15 @@ class CompositeView:
         return self.kind == CompositeKind.FORMAT
 
 
-@dataclass(frozen=True)
-class UnionAlternativeView:
+@_view
+class UnionAlternativeView(View):
     name: str
     c_field_name: str
     ir_type_kind: str
 
 
-@dataclass(frozen=True)
-class UnionView:
+@_view
+class UnionView(View):
     name: str
     c_type_name: str
     read_fn_name: str
@@ -103,8 +115,8 @@ class UnionView:
     alternatives: list[UnionAlternativeView] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class ModuleView:
+@_view
+class ModuleView(View):
     name: str
     upper_name: str
     constants: list[ConstantView] = field(default_factory=list)
@@ -113,3 +125,16 @@ class ModuleView:
     structs: list[CompositeView] = field(default_factory=list)
     formats: list[CompositeView] = field(default_factory=list)
     unions: list[UnionView] = field(default_factory=list)
+
+
+@_view
+class ParseFunctionView(View):
+    fn_name: str
+    struct_c_type: str
+    steps: list[Step] = field(default_factory=list)
+
+
+@_view
+class ParseModuleView(View):
+    name: str
+    parse_functions: list[ParseFunctionView] = field(default_factory=list)
