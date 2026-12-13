@@ -39,7 +39,7 @@ def _string(text):
     return text[1:-1]
 
 
-@language('bfsl', '*.bfsl')
+@language("bfsl", "*.bfsl")
 def bfsl_language():
     "BFSL (Binary Format Specification Language)"
     current_dir = os.path.dirname(__file__)
