@@ -1,0 +1,144 @@
+Expression:
+    Or
+;
+
+Or:
+    operands+=And (operators+='||' operands+=And)*
+;
+
+And:
+    operands+=Comparison (operators+='&&' operands+=Comparison)*
+;
+
+// NOTE: comparisons cannot be chained: a < b < c is a syntax error.
+Comparison:
+    operands+=BitOr (operators+=ComparisonOperator operands+=BitOr)?
+;
+
+BitOr:
+    operands+=BitXor (operators+=BitOrOperator operands+=BitXor)*
+;
+
+BitXor:
+    operands+=BitAnd (operators+='^' operands+=BitAnd)*
+;
+
+BitAnd:
+    operands+=Shift (operators+=BitAndOperator operands+=Shift)*
+;
+
+Shift:
+    operands+=Additive (operators+=ShiftOperator operands+=Additive)*
+;
+
+Additive:
+    operands+=Multiplicative (operators+=AdditiveOperator operands+=Multiplicative)*
+;
+
+Multiplicative:
+    operands+=Prefix (operators+=MultiplicativeOperator operands+=Prefix)*
+;
+
+Prefix:
+    Unary | MemberAccess
+;
+
+Unary:
+    operator=UnaryOperator operand=Prefix
+;
+
+
+MemberAccess:
+    operand=Primary ('.' members+=Identifier)* // e.g. flags.ack, $last.kind, OptionKind.END
+;
+
+Primary:
+    Call
+    | IntLiteral
+    | StringLiteral
+    | Builtin
+    | SelfRef
+    | Name
+    | '(' Expression ')'
+;
+
+// built-in functions are not reserved words: they are recognized by the '(' after the name.
+Call:
+    function=Identifier '(' arguments*=Expression[','] ')'
+;
+
+IntLiteral:
+    value=Integer
+;
+
+// only valid as the argument of hex(...) or ascii(...).
+StringLiteral:
+    value=String
+;
+
+Builtin:
+    value=BuiltinValue
+;
+
+SelfRef:
+    name='Self'
+;
+
+Name:
+    name=Identifier
+;
+
+// '|' and '&' must not match the first character of '||' and '&&'.
+BitOrOperator:
+    '|' !'|'
+;
+
+BitAndOperator:
+    '&' !'&'
+;
+
+ComparisonOperator:
+    '==' | '!=' | '<=' | '>=' | '<' | '>'
+;
+
+ShiftOperator:
+    '<<' | '>>'
+;
+
+AdditiveOperator:
+    '+' | '-'
+;
+
+MultiplicativeOperator:
+    '*' | '/' | '%'
+;
+
+UnaryOperator:
+    '!' | '~' | '-'
+;
+
+// decimal or hexadecimal  (converted to int by an object processor)
+Integer:
+    /(0[xX][0-9A-Fa-f]+|[0-9]+)\b/
+;
+
+// NOTE: double quotes only (the quotes are removed by an object processor)
+String:
+    /\x22[^\x22]*\x22/ // NOTE: the quote is written as \x22 so that editors do not take it for the start of a string.
+;
+
+BuiltinValue:
+    /\$(value|remaining|last)\b/
+;
+
+Identifier:
+    !Keyword ID
+;
+
+Keyword:
+    'const' | 'enum' | 'bitfield' | 'struct' | 'union' | 'format' | 'open'
+    | 'endian' | 'bit_order' | 'expect' | 'where' | 'size' | 'switch'
+    | 'while' | 'until' | 'using' | 'covers' | 'if' | 'default' | 'pad'
+    | 'assert' | 'validate' | 'bits' | 'bytes' | 'Self'
+    | 'u8' | 'u16' | 'u32' | 'u64' | 'i8' | 'i16' | 'i32' | 'i64'
+;

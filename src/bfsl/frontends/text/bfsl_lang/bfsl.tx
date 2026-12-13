@@ -1,38 +1,168 @@
 /*
-    An example textX language
+    BFSL - Binary Format Specification Language (docs/language-design.md)
 */
 
-Program:
-    'begin'
-      commands*=Command    // *= operator means zero or more matches.
-      // commands will be
-      // a list of command objects
-    'end'
+import expressions
+
+Module:
+    declarations*=Declaration
 ;
 
-// this is an example of abstract rule. command class will never be instantiated
-// in the model.
-Command:
-    InitialCommand | MoveCommand
+Declaration:
+    ConstDecl | EnumDecl | BitfieldDecl | StructDecl | UnionDecl | FormatDecl
 ;
 
-InitialCommand:
-    'initial' x=INT ',' y=INT
+TypeDecl:
+    EnumDecl | BitfieldDecl | StructDecl | UnionDecl
 ;
 
-MoveCommand:
-    direction=Direction (steps=INT)?
+ConstDecl:
+    'const' name=Identifier ':' type=TypeRef '=' value=Expression ';'
 ;
 
-// this is an example of a match rule
-// match rules has either string match, regex match or other match rule as
-// its alternatives (e.g. int, string... or some user match rule)
-// match rule is treated as a contained match. no class will get created.
-Direction:
-    "up"|"down"|"left"|"right"
+EnumDecl:
+    'enum' name=Identifier ':' underlying=IntKind open?='open' '{'
+        members*=EnumMember
+    '}'
 ;
 
-// special rule for comments.
+EnumMember:
+    name=Identifier '=' value=Expression ';'
+;
+
+BitfieldDecl:
+    'bitfield' name=Identifier ':' storage=IntKind '{'
+        'bit_order' bit_order=BitOrder ';' // every has exactly one bit_order directive, before its members
+        members*=BitfieldMember
+    '}'
+;
+
+BitfieldMember:
+    name=Identifier ':' 'bits' '[' width=Expression ']'
+    ('expect' expect=Expression | 'where' where=Expression)? ';'
+;
+
+StructDecl:
+    'struct' name=Identifier '{'
+        ('endian' endian=Endian ';')?
+        (members+=Member | 'assert' assertions+=Expression ';')*
+        ('validate' '{' (validations+=Expression ';')* '}')?
+    '}'
+;
+
+FormatDecl:
+    'format' name=Identifier '{'
+        ('endian' endian=Endian ';')?
+        (members+=Member | 'assert' assertions+=Expression ';')*
+        ('validate' '{' (validations+=Expression ';')* '}')?
+    '}'
+;
+
+UnionDecl:
+    'union' name=Identifier '{'
+        alternatives*=UnionAlternative
+    '}'
+;
+
+UnionAlternative:
+    name=Identifier ':' type=TypeRef ';'
+;
+
+Member:
+    Field | Padding | Conditional
+;
+
+/*
+    The field forms of section 8:
+        name: Type [size E] [endian E] [expect E | where E];
+        name: Type [size E] [endian E] while|until E;
+        name: Type [size E] switch E { ... };
+        name: Type [endian E] using algorithm { covers = [...]; }
+*/
+Field:
+    name=Identifier ':' type=TypeRef
+    ('size' size=Expression)?
+    ('endian' endian=Endian)?
+    ( switch=Switch ';'
+    | checksum=Checksum
+    | (repeat=Repeat | 'expect' expect=Expression | 'where' where=Expression)? ';'
+    )
+;
+
+Switch:
+    'switch' discriminant=Expression '{'
+        cases*=SwitchCase
+        ('default' '=>' default=Identifier ';')?
+    '}'
+;
+
+SwitchCase:
+    value=Expression '=>' alternative=Identifier ';'
+;
+
+Repeat:
+    kind=RepeatKind condition=Expression
+;
+
+Checksum:
+    'using' algorithm=Identifier '{'
+        'covers' '=' '[' covers*=Identifier[','] ']' ';'
+    '}'
+;
+
+Padding:
+    'pad' '[' size=Expression ']' ';'
+;
+
+// nested conditional blocks are not part of the initial scope
+Conditional:
+    'if' condition=Expression '{'
+        fields*=Field
+    '}'
+;
+
+TypeRef:
+    ArrayType | IntType | BytesType | NamedType
+;
+
+// element[count], or element[] for a field with while/until
+ArrayType:
+    element=ElementType '[' count=Expression? ']'
+;
+
+ElementType:
+    IntType | BytesType | NamedType
+;
+
+IntType:
+    kind=IntKind
+;
+
+// bytes[N]; bytes[$remaining] takes the rest of the bounded region
+BytesType:
+    'bytes' '[' length=Expression ']'
+;
+
+NamedType:
+    ref=[TypeDecl]
+;
+
+IntKind:
+    'u8' | 'u16' | 'u32' | 'u64' | 'i8' | 'i16' | 'i32' | 'i64'
+;
+
+Endian:
+    'little' | 'big'
+;
+
+BitOrder:
+    'msb_first' | 'lsb_first'
+;
+
+RepeatKind:
+    'while' | 'until'
+;
+
 Comment:
     /\/\/.*$/
 ;
