@@ -8,8 +8,10 @@ on:
       - "**/*.c"
       - "**/*.h"
       - "**/*.cmake"
-      - "CMakeLists.txt"
+      - "**/CMakeLists.txt"
       - "CMakePresets.json"
+      - ".gitmodules"
+      - "src/bfsl/runtime/c/thirdparty/**"
       - ".github/workflows/c-build.yml"
   pull_request:
     branches: ["main", "develop"]
@@ -17,8 +19,10 @@ on:
       - "**/*.c"
       - "**/*.h"
       - "**/*.cmake"
-      - "CMakeLists.txt"
+      - "**/CMakeLists.txt"
       - "CMakePresets.json"
+      - ".gitmodules"
+      - "src/bfsl/runtime/c/thirdparty/**"
       - ".github/workflows/c-build.yml"
   workflow_dispatch:
 
@@ -49,6 +53,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - name: Setup MSVC
         if: matrix.compiler == 'MSVC'
@@ -64,6 +70,7 @@ jobs:
         run: >
           cmake -S . -B build
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_BUILD_TYPE=Debug
           -DBFSL_RUNTIME_BUILD_TESTS=ON
 
       - name: Build
