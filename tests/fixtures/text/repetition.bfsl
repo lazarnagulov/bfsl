@@ -22,9 +22,13 @@ format ChunkList {
 }
 
 format OptionList {
+    endian big;
+
     options: Option[] until $last.kind == OptionKind.END;
 }
 
 format CString {
+    endian big;
+
     name: u8[] until $last == 0;
 }

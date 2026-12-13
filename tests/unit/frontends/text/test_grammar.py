@@ -52,6 +52,7 @@ def test_declarations(parse: Parse) -> None:
     model = parse(
         """
         const MAX: u16 = 4096;
+        const MAGIC: bytes[2] = hex("BF 01");
         enum Kind: u8 open { A = 1; B = 2; }
         bitfield Flags: u16 {
             bit_order lsb_first;
@@ -61,9 +62,10 @@ def test_declarations(parse: Parse) -> None:
         }
         """
     )
-    const, enum, bitfield = model.declarations
+    const, magic, enum, bitfield = model.declarations
 
     assert (const.name, const.type.kind, const.value.value) == ("MAX", "u16", 4096)
+    assert (rule(magic.type), magic.value.function) == ("BytesType", "hex")
     assert (enum.underlying, enum.open, [member.name for member in enum.members]) == ("u8", True, ["A", "B"])
     assert (bitfield.storage, bitfield.bit_order) == ("u16", "lsb_first")
     assert [member.width.value for member in bitfield.members] == [1, 3, 12]
@@ -81,7 +83,7 @@ def test_fields(parse: Parse) -> None:
             items: Item[count];
             rest: Item[] while $remaining > 0;
             pad[2];
-            if count != 0 { extra: u8; }
+            if count != 0 { extra: u8; pad[1]; }
             crc: u32 using crc32 { covers = [kind, count]; }
             assert size_of(Item) == 1;
             validate { count > 0; }
@@ -98,7 +100,7 @@ def test_fields(parse: Parse) -> None:
     assert rest.type.count is None
     assert rest.repeat.kind == "while"
     assert (rule(padding), padding.size.value) == ("Padding", 2)
-    assert [field.name for field in conditional.fields] == ["extra"]
+    assert [rule(member) for member in conditional.members] == ["Field", "Padding"]
     assert (crc.checksum.algorithm, crc.checksum.covers) == ("crc32", ["kind", "count"])
     assert len(declaration.assertions) == 1
     assert len(declaration.validations) == 1
@@ -132,7 +134,7 @@ def test_levels_without_an_operator_are_removed(expression: Parse) -> None:
 
 def test_member_access(expression: Parse) -> None:
     comparison = expression("$last.kind == OptionKind.END")
-    left, right = comparison.operands
+    left, right = comparison.left, comparison.right
 
     assert (rule(left), left.operand.value, left.members) == ("MemberAccess", "$last", ["kind"])
     assert (right.operand.name, right.members) == ("OptionKind", ["END"])
@@ -143,6 +145,21 @@ def test_multiplication_binds_tighter_than_addition(expression: Parse) -> None:
 
     assert (rule(additive), additive.operators) == ("Additive", ["+"])
     assert rule(additive.operands[1]) == "Multiplicative"
+
+
+@pytest.mark.parametrize("text", ["a-b", "a - b", "a -b"])
+def test_binary_minus_keeps_its_operator(expression: Parse, text: str) -> None:
+    additive = expression(text)
+
+    assert (rule(additive), additive.operators) == ("Additive", ["-"])
+    assert [operand.name for operand in additive.operands] == ["a", "b"]
+
+
+def test_comparison(expression: Parse) -> None:
+    comparison = expression("a <= b + 1")
+
+    assert (rule(comparison), comparison.operator) == ("Comparison", "<=")
+    assert (rule(comparison.left), rule(comparison.right)) == ("Name", "Additive")
 
 
 def test_and_binds_tighter_than_or(expression: Parse) -> None:
@@ -190,6 +207,15 @@ def test_names_may_start_with_a_keyword(parse: Parse) -> None:
         pytest.param("bitfield B: u8 { a: bits[8]; }", id="bitfield-without-bit-order"),
         pytest.param("struct S { a: bytes[2] expect hex('BF 01'); }", id="single-quoted-string"),
         pytest.param("struct S { a: u8 where 12abc > 0; }", id="malformed-integer"),
+        pytest.param("struct S { a: u8 where a b; }", id="missing-operator"),
+        pytest.param("struct S { a: u8; b: u8; assert a + b a * 3; }", id="assert-two-expressions"),
+        pytest.param("struct S { a: u8; validate { 2 + 3 5 * 4; } }", id="validate-two-expressions"),
+        pytest.param("struct S { a: u8; b: u8 where a.b c; }", id="member-access-without-dot"),
+        pytest.param("format F { a: u8; }", id="format-without-endian"),
+        pytest.param("struct S { a: u8; } const C: S = 1;", id="const-of-struct-type"),
+        pytest.param("const C: u8[2] = 1;", id="const-of-array-type"),
+        pytest.param("bitfield B: i8 { bit_order msb_first; a: bits[8]; }", id="signed-bitfield-storage"),
+        pytest.param("struct S { a: bytes[2][3]; }", id="array-of-bytes"),
     ],
 )
 def test_invalid_specifications_are_rejected(parse: Parse, text: str) -> None:
