@@ -1,0 +1,52 @@
+enum ColorType: u8 {
+    GRAYSCALE       = 0;
+    RGB             = 2;
+    PALETTE         = 3;
+    GRAYSCALE_ALPHA = 4;
+    RGBA            = 6;
+}
+
+// Contents of the IHDR chunk: image width, height and pixel format.
+struct ImageHeader {
+    width: u32 where $value > 0;
+    height: u32 where $value > 0;
+    bit_depth: u8;
+    color_type: ColorType;      // closed enum: any other value is rejected
+    compression: u8 expect 0;
+    filter: u8 expect 0;
+    interlace: u8 where $value <= 1;
+
+    assert size_of(Self) == 13; // checked when the specification is compiled
+}
+
+// Any other chunk: we keep its bytes without interpreting them.
+struct RawChunk {
+    content: bytes[$remaining];
+}
+
+union ChunkData {
+    header: ImageHeader;
+    other: RawChunk;
+}
+
+struct Chunk {
+    length: u32 where $value <= 0x7FFFFFFF;
+    chunk_type: bytes[4];
+
+    // Exactly `length` bytes, interpreted depending on the chunk type.
+    data: ChunkData size length switch chunk_type {
+        ascii("IHDR") => header;
+        default => other;
+    };
+
+    crc: u32 using crc32 {
+        covers = [chunk_type, data];
+    }
+}
+
+format PngFile {
+    endian big;
+
+    signature: bytes[8] expect hex("89 50 4E 47 0D 0A 1A 0A");
+    chunks: Chunk[] while $remaining > 0;
+}

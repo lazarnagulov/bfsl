@@ -1,0 +1,30 @@
+struct Chunk {
+    length: u32;
+    chunk_type: bytes[4];
+    data: bytes[length];
+}
+
+enum OptionKind: u8 open {
+    END = 0;
+    NOP = 1;
+}
+
+struct Option {
+    kind: OptionKind;
+    length: u8;
+    data: bytes[length];
+}
+
+format ChunkList {
+    endian big;
+
+    chunks: Chunk[] while $remaining > 0;
+}
+
+format OptionList {
+    options: Option[] until $last.kind == OptionKind.END;
+}
+
+format CString {
+    name: u8[] until $last == 0;
+}
