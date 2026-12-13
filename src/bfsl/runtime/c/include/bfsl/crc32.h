@@ -55,26 +55,25 @@ uint32_t bfsl_crc32_finalize(uint32_t state);
 /**
  * @brief Computes the CRC-32 of a byte range of a reader.
  *
- * The whole range is loaded into a temporary heap buffer, which is freed before
- * the function returns. Memory use therefore grows with @p length.
+ * The range is read in fixed-size chunks, so memory use is constant and does
+ * not depend on @p length. A @p length larger than the available data fails
+ * at the first read past the end of the data.
  *
  * @param[in]  reader  Open reader.
  * @param[in]  offset  Start of the range, in bytes.
  * @param[in]  length  Length of the range, in bytes. If 0, the reader is not
  *                     accessed and @p offset is not checked.
- * @param[out] out_crc Receives the final checksum on success. After a failure its
- *                     value is not meaningful.
+ * @param[out] out_crc Receives the final checksum on success. Unchanged on
+ *                     failure.
  *
  * @retval BFSL_OK                   Success.
- * @retval BFSL_EOF                  The range extends past the end of the data.
+ * @retval BFSL_EOF                  The range extends past the end of the data,
+ *                                   or @p offset + @p length overflows uint64_t.
  * @retval BFSL_ERR_INVALID_ARGUMENT @p reader or @p out_crc is NULL.
- * @retval BFSL_ERR_OUT_OF_MEMORY    The temporary buffer could not be allocated.
- * @retval BFSL_ERR_TRUNCATED        Fewer than @p length bytes were returned
+ * @retval BFSL_ERR_TRUNCATED        Fewer bytes than requested were returned
  *                                   without a read error.
  *
  * Other errors from bfsl_reader_read() are propagated.
- *
- * @pre @p length does not exceed SIZE_MAX. Larger values are not checked.
  *
  * @see bfsl_reader_read()
  */

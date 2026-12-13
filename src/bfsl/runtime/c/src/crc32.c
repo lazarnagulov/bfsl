@@ -1,6 +1,8 @@
 #include <bfsl/crc32.h>
 #include <stdlib.h>
 
+#define BFSL_CRC32_CHUNK_SIZE 4096u
+
 static const unsigned int bfsl_crc32__table[256] = {
 	0x00000000L, 0x77073096L, 0xee0e612cL, 0x990951baL, 0x076dc419L,
 	0x706af48fL, 0xe963a535L, 0x9e6495a3L, 0x0edb8832L, 0x79dcb8a4L,
@@ -85,27 +87,24 @@ bfsl_status bfsl_crc32_reader_range(
     uint32_t* out_crc
 ) {
     if (!reader || !out_crc) return BFSL_ERR_INVALID_ARGUMENT;
-    if (length == 0) {
-        *out_crc = bfsl_crc32_finalize(bfsl_crc32_init());
-        return BFSL_OK;
+    if (length > UINT64_MAX - offset) return BFSL_EOF;
+
+    uint8_t chunk[BFSL_CRC32_CHUNK_SIZE];
+    uint32_t crc = bfsl_crc32_init();
+
+    while (length > 0) {
+        size_t want = length < sizeof chunk ? (size_t)length : sizeof chunk;
+        size_t got = 0;
+
+        bfsl_status status = bfsl_reader_read(reader, offset, chunk, want, &got);
+        if (status != BFSL_OK) return status;
+        if (got != want) return BFSL_ERR_TRUNCATED;
+
+        crc = bfsl_crc32_update(crc, chunk, want);
+        offset += want;
+        length -= want;
     }
 
-    *out_crc = bfsl_crc32_init();
-    
-    void* data = malloc((size_t)length);
-    if (data == NULL) return BFSL_ERR_OUT_OF_MEMORY;
-	size_t bytes_read = 0;
-    bfsl_status status = bfsl_reader_read(reader, offset, data, length, &bytes_read);
-    if (status != BFSL_OK) goto defer;
-	if (bytes_read != length) {
-		status = BFSL_ERR_TRUNCATED;
-		goto defer;
-	}
-
-	*out_crc = bfsl_crc32_update(*out_crc, data, length);
-    *out_crc = bfsl_crc32_finalize(*out_crc);
-    status = BFSL_OK;
-defer:
-    free(data);
-    return status;
+    *out_crc = bfsl_crc32_finalize(crc);
+    return BFSL_OK;
 }
