@@ -1,4 +1,5 @@
 #include <bfsl/diag.h>
+#include <stddef.h>
 
 void bfsl_diag_reset(bfsl_diag* diag) {
     if (!diag) return;

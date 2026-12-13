@@ -17,6 +17,9 @@ if(WIN32)
         src/reader_windows.c
     )
 else()
+    target_compile_definitions(bfsl-c-runtime PRIVATE
+        _POSIX_C_SOURCE=200809L
+    )
     target_sources(bfsl-c-runtime PRIVATE
         src/reader_posix.c
     )

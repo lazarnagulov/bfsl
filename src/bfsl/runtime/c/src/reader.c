@@ -4,7 +4,7 @@
 
 #include "internal/reader.h"
 
-bfsl_status bfsl_reader__slice_read(bfsl_reader* reader, uint64_t offset, void* buffer, size_t length, size_t* bytes_read) {
+static bfsl_status bfsl_reader__slice_read(bfsl_reader* reader, uint64_t offset, void* buffer, size_t length, size_t* bytes_read) {
     if (bytes_read) *bytes_read = 0;
     if (offset >= reader->as.slice.length) 
         return length == 0 ? BFSL_OK : BFSL_EOF;
@@ -20,7 +20,7 @@ bfsl_status bfsl_reader__slice_read(bfsl_reader* reader, uint64_t offset, void* 
     return BFSL_OK;
 }
 
-bfsl_status bfsl_reader__mem_read(bfsl_reader* reader, uint64_t offset, void* buffer, size_t length, size_t* bytes_read) {
+static bfsl_status bfsl_reader__mem_read(bfsl_reader* reader, uint64_t offset, void* buffer, size_t length, size_t* bytes_read) {
     if (bytes_read) *bytes_read = 0;
     if (offset >= reader->as.memory.size) 
         return length == 0 ? BFSL_OK : BFSL_EOF;

@@ -77,8 +77,6 @@ typedef void (*bfsl_vec_elem_free_fn)(void* elem);
  * @param[in]  elem_size Size of one element in bytes. Must be nonzero if elements
  *                       will be pushed.
  *
- * @warning Initializing a vector that owns a buffer leaks that buffer.
- *
  * @see bfsl_vec_free()
  */
 void bfsl_vec_init(bfsl_vec* vec, size_t elem_size);

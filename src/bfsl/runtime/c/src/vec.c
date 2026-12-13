@@ -28,6 +28,8 @@ bfsl_status bfsl_vec_reserve(bfsl_vec* vec, size_t min_capacity) {
 }
 
 bool bfsl_vec_push(bfsl_vec* vec, const void* elem) {
+    if (vec == NULL || elem == NULL || vec->elem_size == 0)
+        return false;
     if (vec->count == vec->capacity) {
         size_t new_capacity = vec->capacity == 0
             ? BFSL_VEC_DEFAULT_CAPACITY
@@ -57,7 +59,6 @@ void bfsl_vec_clear(bfsl_vec* vec, bfsl_vec_elem_free_fn elem_free) {
             elem_free((uint8_t*)vec->items + i * vec->elem_size);
         }
     }
-
     vec->count = 0;
 }
 
