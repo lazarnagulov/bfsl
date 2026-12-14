@@ -10,8 +10,8 @@ The IR is the contract between the frontends (textX, UML/XMI) and the rest of th
 - References are kept by name. A :class:`Ref` (and the :class:`Name` expression, which is a
   ``Ref``) has a ``target`` slot that name resolution fills in; adapters leave it ``None``.
 - It is normalized: the same specification written as text or as UML gives the same IR.
-  In particular, an ``if`` block is not a node: each field inside it gets the block's
-  condition in :attr:`Field.condition` (UML stores conditions per field too).
+  In particular, an ``if`` block is not a node: each field or padding inside it gets the
+  block's condition in its ``condition`` (UML stores conditions per field too).
 - Declared endianness is kept as written (``None`` = inherit). Which byte order a field
   actually uses depends on where its declaration is used, which is decided during analysis.
 - ``hex(...)``, ``ascii(...)`` and other built-in calls are kept as :class:`Call` nodes;
@@ -285,9 +285,13 @@ class Field(Node):
 
 @_node
 class Padding(Node):
-    """``pad[size]``: bytes that are skipped."""
+    """``pad[size]``: bytes that are skipped.
+
+    ``condition`` is the condition of the ``if`` block the padding is in, or ``None``.
+    """
 
     size: Expr
+    condition: Expr | None = None
 
 
 @_node
