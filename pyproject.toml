@@ -28,6 +28,9 @@ bfsl = "bfsl.cli:main"
 [project.entry-points.textx_languages]
 bfsl = "bfsl.frontends.text:bfsl_language"
 
+[project.entry-points.textx_generators]
+bfsl-c = "bfsl.backends.c:bfsl_c_generator"
+
 [tool.ruff]
 line-length = 110
 target-version = "py313"
