@@ -1,11 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(bfsl-c-runtime VERSION 0.2.0 LANGUAGES C)
+project(bfsl-c-runtime VERSION 0.1.0 LANGUAGES C)
 
 add_library(bfsl-c-runtime STATIC
     src/status.c
     src/reader.c
     src/cursor.c
+    src/bitfield.c
+    src/diag.c
     src/vec.c
     src/crc32.c
 )
@@ -15,6 +17,9 @@ if(WIN32)
         src/reader_windows.c
     )
 else()
+    target_compile_definitions(bfsl-c-runtime PRIVATE
+        _POSIX_C_SOURCE=200809L
+    )
     target_sources(bfsl-c-runtime PRIVATE
         src/reader_posix.c
     )

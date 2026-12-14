@@ -1,5 +1,6 @@
 #include "unity.h"
 #include <bfsl/reader.h>
+#include <string.h>
 
 #ifndef BFSL_TEST_DATA_DIR
 #error "BFSL_TEST_DATA_DIR must be defined by CMake"

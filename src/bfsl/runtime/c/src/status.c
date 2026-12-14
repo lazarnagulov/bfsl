@@ -1,4 +1,5 @@
 #include <bfsl/status.h>
+#include <stddef.h>
 #include <stdint.h>
 
 static const char *const strings[] = {

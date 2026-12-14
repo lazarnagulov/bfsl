@@ -3,8 +3,22 @@ name: CI
 on:
   push:
     branches: ["main", "develop"]
+    paths:
+      - "**/*.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "pytest.ini"
+      - "conftest.py"
+      - ".github/workflows/ci.yml"
   pull_request:
     branches: ["main", "develop"]
+    paths:
+      - "**/*.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "pytest.ini"
+      - "conftest.py"
+      - ".github/workflows/ci.yml"
 
 permissions:
   contents: read

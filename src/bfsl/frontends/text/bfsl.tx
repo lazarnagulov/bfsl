@@ -1,0 +1,191 @@
+/*
+    BFSL - Binary Format Specification Language (docs/language-design.md)
+*/
+
+import expressions
+
+Module:
+    declarations*=Declaration
+;
+
+Declaration:
+    ConstDecl | EnumDecl | BitfieldDecl | StructDecl | UnionDecl | FormatDecl
+;
+
+TypeDecl:
+    EnumDecl | BitfieldDecl | StructDecl | UnionDecl
+;
+
+ConstDecl:
+    'const' name=Identifier ':' type=ConstType '=' value=Expression ';'
+;
+
+// a constant has a primitive type: there is no compile-time value of an array or a struct
+ConstType:
+    IntType | BytesType
+;
+
+EnumDecl:
+    'enum' name=Identifier ':' underlying=IntKind open?='open' '{'
+        members*=EnumMember
+    '}'
+;
+
+EnumMember:
+    name=Identifier '=' value=Expression ';'
+;
+
+BitfieldDecl:
+    'bitfield' name=Identifier ':' storage=UnsignedKind '{'
+        'bit_order' bit_order=BitOrder ';' // every has exactly one bit_order directive, before its members
+        members*=BitfieldMember
+    '}'
+;
+
+BitfieldMember:
+    name=Identifier ':' 'bits' '[' width=Expression ']'
+    ('expect' expect=Expression | 'where' where=Expression)? ';'
+;
+
+// NOTE: `=` inside a repetition collects a list; `+=` would also accept several expressions
+// in a row, such as `assert a b;`.
+StructDecl:
+    'struct' name=Identifier '{'
+        ('endian' endian=Endian ';')?
+        (members=Member | 'assert' assertions=Expression ';')*
+        ('validate' '{' (validations=Expression ';')* '}')?
+    '}'
+;
+
+// a format is parsed on its own, so the byte order of all its fields must be known: endian is required
+FormatDecl:
+    'format' name=Identifier '{'
+        'endian' endian=Endian ';'
+        (members=Member | 'assert' assertions=Expression ';')*
+        ('validate' '{' (validations=Expression ';')* '}')?
+    '}'
+;
+
+UnionDecl:
+    'union' name=Identifier '{'
+        alternatives*=UnionAlternative
+    '}'
+;
+
+UnionAlternative:
+    name=Identifier ':' type=TypeRef ';'
+;
+
+Member:
+    Field | Padding | Conditional
+;
+
+/*
+    The field forms of section 8:
+        name: Type [size E] [endian E] [expect E | where E];
+        name: Type [size E] [endian E] while|until E;
+        name: Type [size E] switch E { ... };
+        name: Type [endian E] using algorithm { covers = [...]; }
+*/
+Field:
+    name=Identifier ':' type=TypeRef
+    ('size' size=Expression)?
+    ('endian' endian=Endian)?
+    ( switch=Switch ';'
+    | checksum=Checksum
+    | (repeat=Repeat | 'expect' expect=Expression | 'where' where=Expression)? ';'
+    )
+;
+
+Switch:
+    'switch' discriminant=Expression '{'
+        cases*=SwitchCase
+        ('default' '=>' default=Identifier ';')?
+    '}'
+;
+
+SwitchCase:
+    value=Expression '=>' alternative=Identifier ';'
+;
+
+Repeat:
+    kind=RepeatKind condition=Expression
+;
+
+Checksum:
+    'using' algorithm=Identifier '{'
+        'covers' '=' '[' covers*=Identifier[','] ']' ';'
+    '}'
+;
+
+Padding:
+    'pad' '[' size=Expression ']' ';'
+;
+
+// nested conditional blocks are not part of the initial scope
+Conditional:
+    'if' condition=Expression '{'
+        members*=ConditionalMember
+    '}'
+;
+
+ConditionalMember:
+    Field | Padding
+;
+
+TypeRef:
+    ArrayType | IntType | BytesType | NamedType
+;
+
+// element[count], or element[] for a field with while/until
+ArrayType:
+    element=ElementType '[' count=Expression? ']'
+;
+
+// array elements are integers or named types (enum, bitfield, struct, union)
+ElementType:
+    IntType | NamedType
+;
+
+IntType:
+    kind=IntKind
+;
+
+// bytes[N]; bytes[$remaining] takes the rest of the bounded region
+BytesType:
+    'bytes' '[' length=Expression ']'
+;
+
+// the name is matched with Identifier (not the default ID), so a keyword is never a type name
+NamedType:
+    ref=[TypeDecl:Identifier]
+;
+
+IntKind:
+    UnsignedKind | SignedKind
+;
+
+// bitfield storage is always unsigned
+UnsignedKind:
+    'u8' | 'u16' | 'u32' | 'u64'
+;
+
+SignedKind:
+    'i8' | 'i16' | 'i32' | 'i64'
+;
+
+Endian:
+    'little' | 'big'
+;
+
+BitOrder:
+    'msb_first' | 'lsb_first'
+;
+
+RepeatKind:
+    'while' | 'until'
+;
+
+Comment:
+    /\/\/.*$/
+;
