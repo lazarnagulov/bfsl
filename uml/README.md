@@ -6,7 +6,8 @@ The XMI adapter (`src/bfsl/frontends/uml`, #9) translates models that use this p
 
 ## Using the profile
 
-In a new MagicDraw project: **File → Use Module…** → select `BFSLProfile.mdzip`. Then apply the
+In a new MagicDraw project: **File → Use Module…** → select `BFSLProfile.mdzip` and its shared `BFSL`
+package (the package is shared through **Modules → Share Packages**, so other projects can use it). Then apply the
 stereotypes to classes, attributes, enumerations and constraints and fill in their tags in the
 element's Specification window (Tags section).
 
