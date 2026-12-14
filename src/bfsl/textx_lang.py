@@ -1,1 +1,1 @@
-"""Registration of BFSL as a textX language and of its generators."""
+"""Registration of the BFSL generators with textX (the language is registered in bfsl.frontends.text)."""
