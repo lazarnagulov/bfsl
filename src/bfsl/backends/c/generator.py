@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from jinja2 import Environment
 
@@ -10,9 +10,6 @@ from bfsl.ir.nodes import FormatDecl, Module
 
 from .view_builder import build_module_view, build_parse_module_view
 from .view_models import CompositeKind, MemberKind, View
-
-if TYPE_CHECKING:
-    pass
 
 
 class TemplateRenderer:
@@ -89,7 +86,20 @@ class CGenerator:
         view = build_module_view(module, module_name=module_name, analysis=analysis)
         return self.renderer.generate("module.h.j2", output_path, view)
 
-    def generate_parsers(
+    def generate_module_parsers(
+        self,
+        module: Module,
+        output_dir: Path,
+        module_name: str = "module",
+        analysis: Any = None,
+        filename: Callable[[FormatDecl], str] = lambda fmt: f"{fmt.name}_parse.c",
+    ) -> bool:
+        changed = False
+        for fmt in self._formats(module):
+            changed |= self.generate_format_parser(fmt, output_dir / filename(fmt), module_name, analysis)
+        return changed
+
+    def generate_format_parsers(
         self,
         formats: Sequence[FormatDecl],
         output_path: Path,
@@ -106,26 +116,4 @@ class CGenerator:
         module_name: str = "module",
         analysis: Any = None,
     ) -> bool:
-        return self.generate_parsers([fmt], output_path, module_name, analysis)
-
-    def generate_module_parser(
-        self,
-        module: Module,
-        output_path: Path,
-        module_name: str = "module",
-        analysis: Any = None,
-    ) -> bool:
-        return self.generate_parsers(self._formats(module), output_path, module_name, analysis)
-
-    def generate_module_parsers(
-        self,
-        module: Module,
-        output_dir: Path,
-        module_name: str = "module",
-        analysis: Any = None,
-        filename: Callable[[FormatDecl], str] = lambda fmt: f"{fmt.name}_parse.c",
-    ) -> bool:
-        changed = False
-        for fmt in self._formats(module):
-            changed |= self.generate_format_parser(fmt, output_dir / filename(fmt), module_name, analysis)
-        return changed
+        return self.generate_format_parsers([fmt], output_path, module_name, analysis)
