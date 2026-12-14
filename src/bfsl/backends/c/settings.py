@@ -7,7 +7,7 @@ from bfsl.config.settings import Settings
 
 @dataclass(frozen=True)
 class CGeneratorSettings(Settings):
-    section: ClassVar[tuple[str, ...]] = ("generators", "c")
+    section: ClassVar[tuple[str, ...]] = ("backends", "c")
 
     output_dir: Path | None = None
     module_name: str = "module"

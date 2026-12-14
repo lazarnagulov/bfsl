@@ -13,12 +13,12 @@ bfsl/
 │   ├── frontends/
 │   │   ├── text/                   # Member 2: grammar (.tx), textX → IR adapter
 │   │   └── uml/                    # Member 4: XMI reader, XMI → IR adapter
+│   ├── config/                     # Member 1: backend and frontend settings (pyproject.toml, bfsl.toml)
 │   ├── analysis/
 │   │   ├── resolve.py, types.py,
 │   │   │   constants.py, checks.py # Member 3
 │   │   └── layout.py               # Member 1: final pass
 │   ├── pipeline.py                 # Member 3: load → analyze, the only entry point
-│   ├── settings.py                 # Member 1: backend and frontend settings (pyproject.toml, bfsl.toml)
 │   ├── backends/c/                 # Member 1: generator and templates
 │   ├── runtime/c/                  # Member 1: bfsl_runtime.h/.c with CRC-32
 │   └── cli.py                      # Member 3: bfsl check / generate
@@ -69,3 +69,7 @@ Before opening a pull request, run the linter, formatter, typechecker, and test 
   ```bash
   pytest
   ```
+
+## Adding a New Backend or Frontend
+
+BFSL is built around a modular architecture that allows backends and frontends to be added independently. See [Extending Components](docs/extending-components.md) for details on implementing new components.
