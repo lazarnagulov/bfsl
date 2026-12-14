@@ -38,6 +38,14 @@ the adapter. The UML frontend can hand in models that break them, and gets diagn
     Array elements are an integer type or a named type (no arrays of arrays or of ``bytes``).
 ``ir.string-literal``
     A string literal only appears as an argument of ``hex`` or ``ascii``.
+``ir.format-endian``
+    A ``format`` declares its endianness: it is parsed on its own, so there is no enclosing
+    context to inherit the byte order from.
+``ir.const-type``
+    A constant has a primitive type, an integer or ``bytes``: there are no compile-time
+    arrays or structs.
+``ir.bitfield-storage``
+    The storage of a bitfield is an unsigned integer type (section 3.6).
 
 Rules that need name lookup or types (unresolved names, duplicates, type compatibility,
 bitfield widths, ``size`` on an enum or bitfield field, ``switch`` on a non-union field, where
@@ -57,11 +65,15 @@ from bfsl.diagnostics import Diagnostic
 from bfsl.ir.location import SourceLocation
 from bfsl.ir.nodes import (
     ArrayType,
+    BitfieldDecl,
     BitfieldMember,
     BytesType,
     Call,
     Checksum,
+    ConstDecl,
     Field,
+    FormatDecl,
+    IntKind,
     IntType,
     Module,
     NamedType,
@@ -167,6 +179,16 @@ class _Checker:
                 self.report(location, "ir.empty-switch", "a `switch` needs at least one case")
             case Checksum(covers=[]):
                 self.report(location, "ir.empty-covers", "a checksum must cover at least one field")
+            case FormatDecl(endian=None):
+                self.report(location, "ir.format-endian", f"format '{node.name}' must declare `endian`")
+            case ConstDecl(type=TypeRef() as const_type) if not isinstance(const_type, (IntType, BytesType)):
+                self.report(
+                    location, "ir.const-type", f"constant '{node.name}' must have an integer or `bytes` type"
+                )
+            case BitfieldDecl(storage=IntKind() as storage) if storage.signed:
+                self.report(
+                    location, "ir.bitfield-storage", f"bitfield '{node.name}' must have unsigned storage"
+                )
 
         for child in children(node):
             self.visit(child, node, location)

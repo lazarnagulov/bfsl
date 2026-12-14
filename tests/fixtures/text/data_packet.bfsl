@@ -1,0 +1,50 @@
+const MAX_PAYLOAD_SIZE: u16 = 4096;
+const PROTOCOL_VERSION: u8 = 1;
+
+enum MessageKind: u8 {
+    DATA = 1;
+    ACK  = 2;
+    SYN  = 3;
+}
+
+bitfield PacketFlags: u8 {
+    bit_order msb_first;
+
+    sequence_present: bits[1];
+    extended_mode: bits[1];
+    reserved: bits[6] expect 0;
+}
+
+struct CommonHeader {
+    version: u8 expect PROTOCOL_VERSION;
+    kind: MessageKind;
+    reserved: u8 where $value == 0;
+
+    assert size_of(Self) == 3;
+}
+
+format DataPacket {
+    endian big;
+
+    magic: bytes[2] expect hex("BF 01");
+    header: CommonHeader;
+
+    flags: PacketFlags;
+    payload_length: u16 where $value > 0 && $value <= MAX_PAYLOAD_SIZE;
+
+    if flags.sequence_present != 0 {
+        sequence_number: u32;
+    }
+
+    payload: bytes[payload_length];
+
+    checksum: u32 using crc32 {
+        covers = [header, flags, payload_length, sequence_number, payload];
+    }
+
+    assert offset_of(payload_length) == 6;
+
+    validate {
+        (flags.extended_mode == 0) || payload_length >= 4;
+    }
+}

@@ -218,7 +218,7 @@ def test_class_owned_association_end_is_a_field() -> None:
         + cls("c", "File", prop("b", "magic", "u8") + end)
         + association,
         "<BFSL:BFSLStruct base_Class='h'/><BFSL:BFSLField base_Property='a'/>"
-        "<BFSL:BFSLFormat base_Class='c'/><BFSL:BFSLField base_Property='b'/>"
+        "<BFSL:BFSLFormat base_Class='c' endian='big'/><BFSL:BFSLField base_Property='b'/>"
         "<BFSL:BFSLField base_Property='end'/>",
     )
     assert result.diagnostics == []
