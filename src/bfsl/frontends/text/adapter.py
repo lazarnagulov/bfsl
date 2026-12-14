@@ -197,14 +197,12 @@ class _Translator:
     def switch(self, obj: Any) -> Switch:
         cases = [
             self.located(
-                SwitchCase(
-                    value=self.expr(case.value), alternative=self.located(Ref(name=case.alternative), case)
-                ),
+                SwitchCase(value=self.expr(case.value), alternative=self.name_ref(case.alternative)),
                 case,
             )
             for case in obj.cases
         ]
-        default = self.located(Ref(name=obj.default), obj) if obj.default else None
+        default = self.name_ref(obj.default) if obj.default else None
         return self.located(
             Switch(discriminant=self.expr(obj.discriminant), cases=cases, default=default), obj
         )
@@ -213,8 +211,11 @@ class _Translator:
         return self.located(Repeat(kind=RepeatKind(obj.kind), condition=self.expr(obj.condition)), obj)
 
     def checksum(self, obj: Any) -> Checksum:
-        covers = [self.located(Ref(name=name), obj) for name in obj.covers]
+        covers = [self.name_ref(name) for name in obj.covers]
         return self.located(Checksum(algorithm=obj.algorithm, covers=covers), obj)
+
+    def name_ref(self, obj: Any) -> Ref:
+        return self.located(Ref(name=obj.name), obj)
 
     # --- types -----------------------------------------------------------------------------
 
@@ -247,6 +248,9 @@ class _Translator:
                 node = Binary(op=BinaryOp(obj.operator), left=self.expr(obj.left), right=self.expr(obj.right))
             case "Unary":
                 node = Unary(op=UnaryOp(obj.operator), operand=self.expr(obj.operand))
+            case "Parenthesized":
+                node = self.expr(obj.expression)
+                return self.located(node, obj)  # the location includes the parentheses
             case "MemberAccess":
                 node = self.expr(obj.operand)
                 for member in obj.members:

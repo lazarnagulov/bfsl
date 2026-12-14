@@ -216,6 +216,37 @@ def test_binary_location_spans_its_operands() -> None:
     assert result.left.loc == SourceLocation("spec.bfsl", 1, 24, 1, 29)
 
 
+def test_names_in_clauses_have_their_own_location() -> None:
+    module = translate(
+        "union U { a: bytes[1]; b: bytes[2]; }\n"
+        "struct S {\n"
+        "    k: u8;\n"
+        "    u: U switch k { 1 => a; default => b; };\n"
+        "    crc: u32 using crc32 { covers = [k, u]; }\n"
+        "}\n"
+    )
+    struct = module.declarations[1]
+    assert isinstance(struct, StructDecl)
+    _, u, crc = struct.members
+    assert isinstance(u, Field) and u.switch is not None and u.switch.default is not None
+    assert isinstance(crc, Field) and crc.checksum is not None
+
+    assert u.switch.cases[0].alternative.loc == SourceLocation("spec.bfsl", 4, 26, 4, 27)
+    assert u.switch.default.loc == SourceLocation("spec.bfsl", 4, 40, 4, 41)
+    assert [ref.loc for ref in crc.checksum.covers] == [
+        SourceLocation("spec.bfsl", 5, 38, 5, 39),
+        SourceLocation("spec.bfsl", 5, 41, 5, 42),
+    ]
+
+
+def test_parentheses_are_part_of_the_location() -> None:
+    result = expression("(a + 1) * 2")
+
+    assert result.loc == SourceLocation("spec.bfsl", 1, 24, 1, 35)
+    assert isinstance(result, Binary)
+    assert result.left.loc == SourceLocation("spec.bfsl", 1, 24, 1, 31)
+
+
 @pytest.mark.parametrize(
     ("text", "code", "line", "column"),
     [
