@@ -33,7 +33,7 @@ element's Specification window (Tags section).
 | `BFSLEnum` | Enumeration | `underlying: IntKind`, `open: Boolean = false` | `EnumDecl` |
 | `BFSLEnumValue` | EnumerationLiteral | `value` | `EnumMember.value` |
 | `BFSLField` | Property | see below | `Field` |
-| `BFSLPadding` | Property | `size` | `Padding` |
+| `BFSLPadding` | Property | `size`, `condition [0..1]` (present only if true; text: `pad` inside an `if` block) | `Padding` (`size`, `condition`) |
 | `BFSLChecksum` | Property | `algorithm: ChecksumAlgorithm`, `covers: Property [1..*]`, `endian [0..1]` | `Field.checksum` (`Checksum`) |
 | `BFSLConst` | Property | `value` | `ConstDecl` |
 | `BFSLValidation` | Constraint | body of the constraint's specification | `CompositeDecl.validations` |
