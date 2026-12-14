@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
+from bfsl.config.settings import Settings
 from bfsl.ir.nodes import Module
-from bfsl.settings import Settings
 
 
 class Backend(Protocol):

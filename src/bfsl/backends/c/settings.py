@@ -2,12 +2,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal
 
-from bfsl.settings import Settings
+from bfsl.config.settings import Settings
 
 
 @dataclass(frozen=True)
 class CGeneratorSettings(Settings):
-    table: ClassVar[str] = "c"
+    section: ClassVar[tuple[str, ...]] = ("generators", "c")
 
     output_dir: Path | None = None
     module_name: str = "module"

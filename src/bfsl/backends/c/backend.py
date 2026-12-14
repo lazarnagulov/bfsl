@@ -5,8 +5,8 @@ from typing import Any
 
 from bfsl.backends import Backend
 from bfsl.backends.c.generator import CGenerator
+from bfsl.config.settings import Settings
 from bfsl.ir.nodes import Module
-from bfsl.settings import Settings
 
 
 class CBackend(Backend):
