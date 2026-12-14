@@ -12,5 +12,5 @@ class CGeneratorSettings(Settings):
     output_dir: Path | None = None
     module_name: str = "module"
     parser_layout: Literal["single", "per_format"] = "single"
-    parser_filename: str = f"{format}_parse.c"
+    parser_filename: str = "{format}_parse.c"
     newline: Literal["lf", "crlf", "native"] = "lf"

@@ -11,5 +11,6 @@ from bfsl.settings import Settings
 
 class Backend(Protocol):
     target: str
+    settings_cls: type[Settings]
 
     def generate(self, module: Module, settings: Settings, output_dir: Path) -> None: ...
