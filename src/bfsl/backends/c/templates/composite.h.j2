@@ -8,7 +8,7 @@ typedef struct {{ comp.c_type_name }} {
 {% else %}
     /* {{ mem.kind }} {{ mem.name }}: {{ mem.ir_type_kind }} */
 {% endif %}
-    {{ mem.c_type }} {{ mem.c_name }};
+    {{ mem.c_type }} {{ mem.c_name }}{{ mem.array_suffix or "" }};
 {% endfor %}
 {% else %}
     uint8_t _empty;

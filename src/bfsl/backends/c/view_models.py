@@ -146,6 +146,7 @@ class MemberView(View):
     kind: MemberKind
     ir_type_kind: str
     c_type: str = "uint8_t"
+    array_suffix: str | None = None
     offset: int | None = None
     size: int | None = None
     declared_endian: str | None = None
@@ -168,13 +169,20 @@ class MemberView(View):
         )
 
     @classmethod
-    def from_field(cls, field: Field, c_type: str, layout: FieldLayout | None) -> Self:
+    def from_field(
+        cls,
+        field: Field,
+        c_type: str,
+        layout: FieldLayout | None,
+        array_suffix: str | None = None,
+    ) -> Self:
         return cls(
             name=field.name,
             c_name=field.name,
             kind=MemberKind.FIELD,
             ir_type_kind=type(field.type).__name__,
             c_type=c_type,
+            array_suffix=array_suffix,
             offset=layout.offset if layout is not None else None,
             size=layout.size if layout is not None else None,
             declared_endian=field.endian.value if field.endian is not None else None,

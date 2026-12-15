@@ -119,6 +119,18 @@ def _c_type_for_bits(bits: int) -> str:
     return "uint64_t"
 
 
+def _field_c_type_and_suffix(
+    type_ref: TypeRef, module_name: str, analysis: AnalysisContext | None
+) -> tuple[str, str | None]:
+    if isinstance(type_ref, BytesType):
+        raw_len = getattr(type_ref, "length", None) or getattr(type_ref, "size", None)
+        const_len = _const_int(raw_len, analysis)
+        if const_len is not None and const_len > 0:
+            return "uint8_t", f"[{const_len}]"
+        return "bfsl_vec", None
+    return _c_type_for_ref(type_ref, module_name), None
+
+
 def _named_c_type(module_name: str, target: Decl) -> str:
     return f"bfsl_{module_name.lower()}_{target.name.lower()}"
 
@@ -203,7 +215,8 @@ def _build_composite_view(
         match item:
             case Field():
                 fl = comp_layout.fields.get(item) if comp_layout is not None else None
-                members.append(MemberView.from_field(item, _c_type_for_ref(item.type, module_name), fl))
+                c_type, array_suffix = _field_c_type_and_suffix(item.type, module_name, analysis)
+                members.append(MemberView.from_field(item, c_type, fl, array_suffix=array_suffix))
             case Padding():
                 pad_size = _const_int(item.size, analysis)
                 members.append(MemberView.from_padding(idx, pad_size))
