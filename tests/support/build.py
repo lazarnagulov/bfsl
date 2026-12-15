@@ -57,14 +57,10 @@ _INT_KINDS = {kind.value: kind for kind in IntKind}
 
 
 def located(root: Node, file: str = "test.bfsl") -> Node:
-    """Give every node without a location a distinct one (line = position in walk order)."""
     for line, node in enumerate(walk(root), start=1):
         if node.loc is None:
             node.loc = SourceLocation(file, line, 1)
     return root
-
-
-# --- expressions ---
 
 
 def ex(value) -> Expr:
@@ -125,9 +121,6 @@ def self_() -> SelfRef:
     return SelfRef()
 
 
-# --- types ---
-
-
 def ty(spec) -> TypeRef:
     if isinstance(spec, TypeRef):
         return spec
@@ -142,9 +135,6 @@ def bytes_(length) -> BytesType:
 
 def array(element, count=None) -> ArrayType:
     return ArrayType(element=ty(element), count=None if count is None else ex(count))
-
-
-# --- fields ---
 
 
 def field(name: str, type_, *, size=None, endian=None, expect=None, where=None, if_=None, **clauses) -> Field:
@@ -182,9 +172,6 @@ def using(algorithm: str, *covers: str) -> Checksum:
 
 def pad(size, if_=None) -> Padding:
     return Padding(size=ex(size), condition=None if if_ is None else ex(if_))
-
-
-# --- declarations ---
 
 
 def const(name: str, type_, value_) -> ConstDecl:
