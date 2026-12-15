@@ -6,7 +6,13 @@ from typing import Any
 
 from bfsl.analysis.layout import ModuleLayout
 from bfsl.analysis.semantics import Semantics, Value
-from bfsl.backends.c.steps import CheckExpectIntStep, ConditionGuardStep, ReadIntStep, SkipPaddingStep, Step
+from bfsl.backends.c.steps import (
+    CheckExpectIntStep,
+    ConditionGuardStep,
+    ReadIntStep,
+    SkipPaddingStep,
+    Step,
+)
 from bfsl.ir.nodes import (
     ArrayType,
     BitfieldDecl,
@@ -15,6 +21,7 @@ from bfsl.ir.nodes import (
     Decl,
     Endian,
     EnumDecl,
+    EnumMember,
     Expr,
     Field,
     FormatDecl,
@@ -26,6 +33,7 @@ from bfsl.ir.nodes import (
     Padding,
     StructDecl,
     TypeRef,
+    UnionAlternative,
     UnionDecl,
 )
 
@@ -37,7 +45,6 @@ from .view_models import (
     ConstantView,
     EnumMemberView,
     EnumView,
-    MemberKind,
     MemberView,
     ModuleView,
     ParseFunctionView,
@@ -90,6 +97,18 @@ def _const_int(expr: Expr | None, analysis: AnalysisContext | None) -> int | Non
     return None
 
 
+def _const_int_expr(
+    node: ConstDecl | EnumMember,
+    fallback_expr: Expr | None,
+    analysis: AnalysisContext | None,
+) -> str | None:
+    if analysis is not None:
+        val = analysis.semantics.value_of(node)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return str(val)
+    return _try_int_literal(fallback_expr)
+
+
 def _c_type_for_bits(bits: int) -> str:
     if bits <= 8:
         return "uint8_t"
@@ -116,25 +135,23 @@ def _c_type_for_ref(type_ref: TypeRef, module_name: str) -> str:
             return "uint8_t"
 
 
+def _alternative_size(alt: UnionAlternative, analysis: AnalysisContext | None) -> int | None:
+    if analysis is not None and isinstance(alt.type, NamedType) and isinstance(alt.type.target, Decl):
+        return analysis.layout.type_sizes.get(alt.type.target)
+    if isinstance(alt.type, IntType):
+        return alt.type.kind.size
+    if isinstance(alt.type, BytesType):
+        return _const_int(alt.type.length, analysis)
+    return None
+
+
 def _build_constant_view(
     decl: ConstDecl,
     upper_name: str,
     analysis: AnalysisContext | None = None,
 ) -> ConstantView:
-    c_expr: str | None = None
-    if analysis is not None:
-        val = analysis.semantics.value_of(decl)
-        if isinstance(val, int) and not isinstance(val, bool):
-            c_expr = str(val)
-    if c_expr is None:
-        c_expr = _try_int_literal(decl.value)
-
-    return ConstantView(
-        name=decl.name,
-        macro_name=f"BFSL_{upper_name}_{decl.name.upper()}",
-        c_expr=c_expr,
-        raw_kind=type(decl.value).__name__,
-    )
+    c_expr = _const_int_expr(decl, decl.value, analysis)
+    return ConstantView.from_decl(decl, upper_name, c_expr)
 
 
 def _build_enum_view(
@@ -142,34 +159,13 @@ def _build_enum_view(
     module_name: str,
     analysis: AnalysisContext | None = None,
 ) -> EnumView:
-    c_type_name = _named_c_type(module_name, decl)
+    c_type = _named_c_type(module_name, decl)
     c_underlying = _INT_KIND_TO_C.get(decl.underlying, "uint8_t")
-    members: list[EnumMemberView] = []
-
-    for member in decl.members:
-        value_expr: str | None = None
-        if analysis is not None:
-            val = analysis.semantics.value_of(member)
-            if isinstance(val, int) and not isinstance(val, bool):
-                value_expr = str(val)
-        if value_expr is None:
-            value_expr = _try_int_literal(member.value)
-
-        members.append(
-            EnumMemberView(
-                name=member.name,
-                c_name=f"{c_type_name.upper()}_{member.name.upper()}",
-                value_expr=value_expr,
-            )
-        )
-
-    return EnumView(
-        name=decl.name,
-        c_type_name=c_type_name,
-        c_underlying_type=c_underlying,
-        is_open=decl.open,
-        members=members,
-    )
+    members = [
+        EnumMemberView.from_member(member, c_type, _const_int_expr(member, member.value, analysis))
+        for member in decl.members
+    ]
+    return EnumView.from_decl(decl, c_type, c_underlying, members)
 
 
 def _build_bitfield_view(
@@ -181,30 +177,13 @@ def _build_bitfield_view(
     c_storage = _INT_KIND_TO_C.get(decl.storage, "uint8_t")
     byte_size = analysis.layout.type_sizes.get(decl) if analysis is not None else None
 
-    bf_members: list[BitfieldMemberView] = []
+    members: list[BitfieldMemberView] = []
     for member in decl.members:
         width_bits = _const_int(member.width, analysis)
-        c_type = _c_type_for_bits(width_bits) if width_bits is not None and width_bits > 0 else "uint64_t"
-        bf_members.append(
-            BitfieldMemberView(
-                name=member.name,
-                c_field_name=member.name,
-                width_kind=type(member.width).__name__,
-                c_type=c_type,
-                width_bits=width_bits,
-                has_expect=member.expect is not None,
-                has_where=member.where is not None,
-            )
-        )
+        c_type = _c_type_for_bits(width_bits) if width_bits is not None and width_bits > 0 else c_storage
+        members.append(BitfieldMemberView.from_member(member, c_type, width_bits))
 
-    return BitfieldView(
-        name=decl.name,
-        c_type_name=c_type_name,
-        c_storage_type=c_storage,
-        bit_order=decl.bit_order.value,
-        byte_size=byte_size,
-        members=bf_members,
-    )
+    return BitfieldView.from_decl(decl, c_type_name, c_storage, byte_size, members)
 
 
 def _build_composite_view(
@@ -224,50 +203,12 @@ def _build_composite_view(
         match item:
             case Field():
                 fl = comp_layout.fields.get(item) if comp_layout is not None else None
-                members.append(
-                    MemberView(
-                        name=item.name,
-                        c_name=item.name,
-                        kind=MemberKind.FIELD,
-                        ir_type_kind=type(item.type).__name__,
-                        c_type=_c_type_for_ref(item.type, module_name),
-                        offset=fl.offset if fl is not None else None,
-                        size=fl.size if fl is not None else None,
-                        declared_endian=item.endian.value if item.endian is not None else None,
-                        has_condition=item.condition is not None,
-                        has_repeat=item.repeat is not None,
-                        has_switch=item.switch is not None,
-                        has_checksum=item.checksum is not None,
-                        has_expect=item.expect is not None,
-                        has_where=item.where is not None,
-                    )
-                )
+                members.append(MemberView.from_field(item, _c_type_for_ref(item.type, module_name), fl))
             case Padding():
                 pad_size = _const_int(item.size, analysis)
-                members.append(
-                    MemberView(
-                        name=f"pad_{idx}",
-                        c_name=f"pad_{idx}",
-                        kind=MemberKind.PADDING,
-                        ir_type_kind="Padding",
-                        c_type="uint8_t",
-                        size=pad_size,
-                    )
-                )
+                members.append(MemberView.from_padding(idx, pad_size))
 
-    return CompositeView(
-        name=decl.name,
-        c_type_name=base,
-        read_fn_name=f"bfsl_read_{module_name.lower()}_{decl.name.lower()}",
-        free_fn_name=f"{base}_free",
-        kind=kind,
-        parse_fn_name=f"bfsl_parse_{decl.name.lower()}" if kind == CompositeKind.FORMAT else None,
-        declared_endian=decl.endian.value if decl.endian is not None else None,
-        byte_size=byte_size,
-        members=members,
-        validation_count=len(decl.validations),
-        assertion_count=len(decl.assertions),
-    )
+    return CompositeView.from_decl(decl, kind, base, byte_size, members, module_name)
 
 
 def _build_union_view(
@@ -278,34 +219,17 @@ def _build_union_view(
     base = _named_c_type(module_name, decl)
     byte_size = analysis.layout.type_sizes.get(decl) if analysis is not None else None
 
-    alternatives: list[UnionAlternativeView] = []
-    for alt in decl.alternatives:
-        alt_size: int | None = None
-        if analysis is not None and isinstance(alt.type, NamedType) and isinstance(alt.type.target, Decl):
-            alt_size = analysis.layout.type_sizes.get(alt.type.target)
-        elif isinstance(alt.type, IntType):
-            alt_size = alt.type.kind.size
-        elif isinstance(alt.type, BytesType):
-            alt_size = _const_int(alt.type.length, analysis)
-
-        alternatives.append(
-            UnionAlternativeView(
-                name=alt.name,
-                c_field_name=alt.name,
-                ir_type_kind=type(alt.type).__name__,
-                c_type=_c_type_for_ref(alt.type, module_name),
-                size=alt_size,
-            )
+    alternatives = [
+        UnionAlternativeView.from_alternative(
+            alt,
+            _alternative_size(alt, analysis),
+            _c_type_for_ref(alt.type, module_name),
         )
+        for alt in decl.alternatives
+    ]
 
-    return UnionView(
-        name=decl.name,
-        c_type_name=base,
-        read_fn_name=f"bfsl_read_{module_name.lower()}_{decl.name.lower()}",
-        free_fn_name=f"{base}_free",
-        byte_size=byte_size,
-        alternatives=alternatives,
-    )
+    read_fn_name = f"bfsl_read_{module_name.lower()}_{decl.name.lower()}"
+    return UnionView.from_decl(decl, byte_size, base, read_fn_name, alternatives)
 
 
 def _build_field_steps(
@@ -443,13 +367,4 @@ def build_module_view(
             case UnionDecl():
                 unions.append(_build_union_view(decl, module_name, analysis))
 
-    return ModuleView(
-        name=module_name,
-        upper_name=upper_name,
-        constants=constants,
-        enums=enums,
-        bitfields=bitfields,
-        structs=structs,
-        formats=formats,
-        unions=unions,
-    )
+    return ModuleView.from_decls(module_name, constants, enums, bitfields, structs, formats, unions)
