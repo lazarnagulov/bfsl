@@ -164,7 +164,7 @@ BytesType:
 
 // the name is matched with Identifier (not the default ID), so a keyword is never a type name
 NamedType:
-    ref=[TypeDecl:Identifier]
+    ref=[TypeDecl:Identifier|^declarations]
 ;
 
 IntKind:
