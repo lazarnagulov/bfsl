@@ -7,7 +7,7 @@ values, and stays silent about anything they already reported.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from bfsl.analysis.constants import NotConstant, evaluate_layout_expr
@@ -95,6 +95,170 @@ def compute_layout(module: Module, semantics: Semantics) -> ModuleLayout:
     return _LayoutAnalyzer(semantics=semantics).run(module)
 
 
+def _static_int(semantics: Semantics, expr: Expr | None) -> int | None:
+    """The integer value of a constant expression, or None if it has none (or is not an int)."""
+    if expr is None:
+        return None
+    value = semantics.value_of(expr)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _layout_error(node: Node, code: str, message: str) -> Diagnostic:
+    return Diagnostic.error(message, node.loc, f"layout.{code}")
+
+
+class _MinSizes:
+    def __init__(self, semantics: Semantics) -> None:
+        self._semantics = semantics
+        self._cache: dict[Decl, int] = {}
+        self._in_progress: set[Decl] = set()
+
+    def of_type(self, type_ref: TypeRef) -> int:
+        match type_ref:
+            case IntType(kind=kind):
+                return kind.size
+            case BytesType(length=length):
+                return self._length(length)
+            case ArrayType(element=element, count=count):
+                n = self._length(count)
+                return n * self.of_type(element) if n else 0
+            case NamedType(target=Decl() as target):
+                return self.of_decl(target)
+            case _:
+                return 0
+
+    def of_decl(self, decl: Decl) -> int:
+        if decl in self._cache:
+            return self._cache[decl]
+        if decl in self._in_progress:
+            return 0
+        self._in_progress.add(decl)
+        try:
+            match decl:
+                case EnumDecl(underlying=underlying):
+                    size = underlying.size
+                case BitfieldDecl(storage=storage):
+                    size = storage.size
+                case UnionDecl(alternatives=alternatives):
+                    size = min((self.of_type(alt.type) for alt in alternatives), default=0)
+                case CompositeDecl(members=members):
+                    size = sum(self._of_member(member) for member in members)
+                case _:
+                    size = 0
+        finally:
+            self._in_progress.discard(decl)
+        self._cache[decl] = size
+        return size
+
+    def _of_member(self, member: Field | Padding) -> int:
+        if member.condition is not None:
+            return 0
+        if isinstance(member, Padding):
+            return self._length(member.size)
+        if member.repeat is not None:
+            return 0
+        if member.size is not None:
+            return self._length(member.size)
+        return self.of_type(member.type)
+
+    def _length(self, expr: Expr | None) -> int:
+        value = _static_int(self._semantics, expr)
+        return value if value is not None and value > 0 else 0
+
+
+class _AssertionChecker:
+    def __init__(
+        self,
+        semantics: Semantics,
+        type_sizes: Mapping[Decl, int | None],
+        composites: Mapping[CompositeDecl, CompositeLayout],
+    ) -> None:
+        self._semantics = semantics
+        self._type_sizes = type_sizes
+        self._composites = composites
+
+    def check(self, decl: CompositeDecl) -> list[Diagnostic]:
+        diagnostics: list[Diagnostic] = []
+        undetermined: list[Call] = []
+
+        def resolve_layout_call(call: Call) -> Value:
+            fn = FUNCTIONS.get(call.function)
+            if fn is None or fn.phase is not Phase.LAYOUT or len(call.args) != fn.arity:
+                raise NotConstant
+            try:
+                return self._eval_layout_call(fn, call, decl)
+            except NotConstant:
+                undetermined.append(call)
+                raise
+
+        for assertion in decl.assertions:
+            undetermined.clear()
+            mark = len(self._semantics.diagnostics)
+            result = evaluate_layout_expr(self._semantics, assertion, resolve_layout_call)
+            diagnostics.extend(self._take_semantic_diagnostics(mark))
+
+            if undetermined:
+                call = undetermined[0]
+                arguments = ", ".join(_describe_argument(arg) for arg in call.args)
+                message = f"{call.function}({arguments}) cannot be determined statically in '{decl.name}'"
+                diagnostics.append(_layout_error(call, "assert-undetermined", message))
+            elif result is not None and not bool(result):
+                message = f"assertion failed in '{decl.name}'"
+                diagnostics.append(_layout_error(assertion, "assert-failed", message))
+        return diagnostics
+
+    def _take_semantic_diagnostics(self, mark: int) -> list[Diagnostic]:
+        reported = self._semantics.diagnostics[mark:]
+        del self._semantics.diagnostics[mark:]
+        return reported
+
+    def _eval_layout_arg(self, param: Param, arg: Expr, enclosing: CompositeDecl) -> Value:
+        match param:
+            case Param.TYPE:
+                target = _type_argument(arg, enclosing)
+                size = self._type_sizes.get(target) if target is not None else None
+                if size is None:
+                    raise NotConstant
+                return size
+            case Param.FIELD:
+                if isinstance(arg, Name) and isinstance(arg.target, Field):
+                    comp = self._composites.get(enclosing)
+                    field_layout = comp.fields.get(arg.target) if comp is not None else None
+                    if field_layout is not None and field_layout.offset is not None:
+                        return field_layout.offset
+                raise NotConstant
+            case _:
+                raise NotConstant
+
+    def _eval_layout_call(self, fn: Function, call: Call, enclosing: CompositeDecl) -> Value:
+        pairs = zip(fn.params, call.args, strict=True)
+        evaluated = [self._eval_layout_arg(param, arg, enclosing) for param, arg in pairs]
+        if fn.evaluate is not None:
+            return fn.evaluate(*evaluated)
+        if fn.params in ((Param.TYPE,), (Param.FIELD,)):
+            return evaluated[0]
+        raise NotImplementedError(f"layout analysis does not know how to evaluate '{call.function}'")
+
+
+def _type_argument(arg: Expr, enclosing: CompositeDecl) -> Decl | None:
+    if isinstance(arg, SelfRef):
+        return enclosing
+    if isinstance(arg, Name) and isinstance(arg.target, Decl):
+        return arg.target
+    return None
+
+
+def _describe_argument(arg: Expr) -> str:
+    match arg:
+        case Name(name=name):
+            return name
+        case SelfRef():
+            return "Self"
+    return "..."
+
+
 @dataclass
 class _LayoutAnalyzer:
     semantics: Semantics
@@ -102,17 +266,21 @@ class _LayoutAnalyzer:
     composites: dict[CompositeDecl, CompositeLayout] = field(default_factory=dict)
     bitfields: dict[BitfieldDecl, BitfieldLayout] = field(default_factory=dict)
     diagnostics: list[Diagnostic] = field(default_factory=list)
-    _visited: set[Decl] = field(default_factory=set)
-    _min_sizes: dict[Decl, int] = field(default_factory=dict)
-    _min_in_progress: set[Decl] = field(default_factory=set)
+
+    _visited: set[Decl] = field(default_factory=set, init=False, repr=False)
+    _min_sizes: _MinSizes = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._min_sizes = _MinSizes(self.semantics)
 
     def run(self, module: Module) -> ModuleLayout:
         for decl in module.declarations:
             self._visit_decl(decl)
 
+        checker = _AssertionChecker(self.semantics, self.type_sizes, self.composites)
         for decl in module.declarations:
             if isinstance(decl, CompositeDecl):
-                self._check_assertions(decl)
+                self.diagnostics.extend(checker.check(decl))
 
         return ModuleLayout(
             composites=dict(self.composites),
@@ -122,7 +290,7 @@ class _LayoutAnalyzer:
         )
 
     def _error(self, node: Node, code: str, message: str) -> None:
-        self.diagnostics.append(Diagnostic.error(message, node.loc, f"layout.{code}"))
+        self.diagnostics.append(_layout_error(node, code, message))
 
     def _visit_decl(self, decl: Decl) -> None:
         if decl in self._visited:
@@ -142,18 +310,10 @@ class _LayoutAnalyzer:
                 self.composites[decl] = layout
                 self.type_sizes[decl] = layout.size
 
-    def _static_int(self, expr: Expr | None) -> int | None:
-        if expr is None:
-            return None
-        value = self.semantics.value_of(expr)
-        if isinstance(value, bool) or not isinstance(value, int):
-            return None
-        return value
-
     def _non_negative_int(self, expr: Expr | None, what: str) -> int | None:
         if expr is None:
             return None
-        value = self._static_int(expr)
+        value = _static_int(self.semantics, expr)
         if value is not None and value < 0:
             self._error(expr, "negative-size", f"{what} cannot be negative ({value})")
             return None
@@ -276,140 +436,10 @@ class _LayoutAnalyzer:
         return CompositeLayout(decl=decl, size=cursor, fields=field_layouts)
 
     def _check_repeated_element(self, member: Field) -> None:
-        if isinstance(member.type, ArrayType) and self._min_type_size(member.type.element) == 0:
+        if isinstance(member.type, ArrayType) and self._min_sizes.of_type(member.type.element) == 0:
             self._error(
                 member,
                 "zero-size-element",
                 f"the elements of '{member.name}' can have size zero, "
                 "but every repeated element must consume at least one byte",
             )
-
-    def _min_length(self, expr: Expr | None) -> int:
-        value = self._static_int(expr)
-        return value if value is not None and value > 0 else 0
-
-    def _min_type_size(self, type_ref: TypeRef) -> int:
-        match type_ref:
-            case IntType(kind=kind):
-                return kind.size
-            case BytesType(length=length):
-                return self._min_length(length)
-            case ArrayType(element=element, count=count):
-                n = self._min_length(count)
-                return n * self._min_type_size(element) if n else 0
-            case NamedType(target=Decl() as target):
-                return self._min_decl_size(target)
-            case _:
-                return 0
-
-    def _min_decl_size(self, decl: Decl) -> int:
-        if decl in self._min_sizes:
-            return self._min_sizes[decl]
-        if decl in self._min_in_progress:
-            return 0
-        self._min_in_progress.add(decl)
-        try:
-            match decl:
-                case EnumDecl(underlying=underlying):
-                    size = underlying.size
-                case BitfieldDecl(storage=storage):
-                    size = storage.size
-                case UnionDecl(alternatives=alternatives):
-                    size = min((self._min_type_size(alt.type) for alt in alternatives), default=0)
-                case CompositeDecl(members=members):
-                    size = sum(self._min_member_size(member) for member in members)
-                case _:
-                    size = 0
-        finally:
-            self._min_in_progress.discard(decl)
-        self._min_sizes[decl] = size
-        return size
-
-    def _min_member_size(self, member: Field | Padding) -> int:
-        if member.condition is not None:
-            return 0
-        if isinstance(member, Padding):
-            return self._min_length(member.size)
-        if member.repeat is not None:
-            return 0
-        if member.size is not None:
-            return self._min_length(member.size)
-        return self._min_type_size(member.type)
-
-    def _check_assertions(self, decl: CompositeDecl) -> None:
-        undetermined: list[Call] = []
-
-        def resolve_layout_call(call: Call) -> Value:
-            fn = FUNCTIONS.get(call.function)
-            if fn is None or fn.phase is not Phase.LAYOUT or len(call.args) != fn.arity:
-                raise NotConstant
-            try:
-                return self._eval_layout_call(fn, call, decl)
-            except NotConstant:
-                undetermined.append(call)
-                raise
-
-        for assertion in decl.assertions:
-            undetermined.clear()
-            mark = len(self.semantics.diagnostics)
-            result = evaluate_layout_expr(self.semantics, assertion, resolve_layout_call)
-            self._adopt_semantic_diagnostics(mark)
-
-            if undetermined:
-                call = undetermined[0]
-                arguments = ", ".join(_describe_argument(arg) for arg in call.args)
-                self._error(
-                    call,
-                    "assert-undetermined",
-                    f"{call.function}({arguments}) cannot be determined statically in '{decl.name}'",
-                )
-            elif result is not None and not bool(result):
-                self._error(assertion, "assert-failed", f"assertion failed in '{decl.name}'")
-
-    def _adopt_semantic_diagnostics(self, mark: int) -> None:
-        reported = self.semantics.diagnostics[mark:]
-        del self.semantics.diagnostics[mark:]
-        self.diagnostics.extend(reported)
-
-    def _type_argument(self, arg: Expr, enclosing: CompositeDecl) -> Decl | None:
-        if isinstance(arg, SelfRef):
-            return enclosing
-        if isinstance(arg, Name) and isinstance(arg.target, Decl):
-            return arg.target
-        return None
-
-    def _eval_layout_arg(self, param: Param, arg: Expr, enclosing: CompositeDecl) -> Value:
-        match param:
-            case Param.TYPE:
-                target = self._type_argument(arg, enclosing)
-                size = self.type_sizes.get(target) if target is not None else None
-                if size is None:
-                    raise NotConstant
-                return size
-            case Param.FIELD:
-                if isinstance(arg, Name) and isinstance(arg.target, Field):
-                    comp = self.composites.get(enclosing)
-                    fl = comp.fields.get(arg.target) if comp is not None else None
-                    if fl is not None and fl.offset is not None:
-                        return fl.offset
-                raise NotConstant
-            case _:
-                raise NotConstant
-
-    def _eval_layout_call(self, fn: Function, call: Call, enclosing: CompositeDecl) -> Value:
-        pairs = zip(fn.params, call.args, strict=True)
-        evaluated = [self._eval_layout_arg(param, arg, enclosing) for param, arg in pairs]
-        if fn.evaluate is not None:
-            return fn.evaluate(*evaluated)
-        if fn.params in ((Param.TYPE,), (Param.FIELD,)):
-            return evaluated[0]
-        raise NotImplementedError(f"layout analysis does not know how to evaluate '{call.function}'")
-
-
-def _describe_argument(arg: Expr) -> str:
-    match arg:
-        case Name(name=name):
-            return name
-        case SelfRef():
-            return "Self"
-    return "..."
