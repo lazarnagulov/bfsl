@@ -8,7 +8,8 @@ Scopes:
 - Top-level declarations are visible everywhere, in any order.
 - In a struct or format, a field's clauses (array lengths, ``size``, ``if`` conditions,
   ``where``, ``switch``, ``while``/``until``, ``covers``) can use the fields declared before
-  it. ``validate`` and ``assert`` can use all fields of the declaration.
+  it, and so can a padding's size and ``if`` condition. ``validate`` and ``assert`` can use
+  all fields of the declaration.
 - A field visible at that point takes precedence over a top-level declaration of the same name.
 - ``switch`` alternatives are looked up in the union of the field's type. A bare name used as
   a case value is resolved later by type checking, which looks in the discriminant's enum first.
@@ -57,8 +58,6 @@ KEYWORDS = frozenset(
 
 CHECKSUM_ALGORITHMS = frozenset({"crc32"})
 
-TYPE_DECLARATIONS = (EnumDecl, BitfieldDecl, StructDecl, UnionDecl)
-
 type _Named = Decl | Field | EnumMember | BitfieldMember | UnionAlternative
 
 
@@ -97,17 +96,18 @@ class _Resolver:
         for decl in declarations:
             self.declare(self.globals, decl, "declaration", "")
         for decl in declarations:
-            if isinstance(decl, ConstDecl):
-                self.type_ref(decl.type, _Scope())
-                self.expr(decl.value, _Scope())
-            elif isinstance(decl, EnumDecl):
-                self.enum(decl)
-            elif isinstance(decl, BitfieldDecl):
-                self.bitfield(decl)
-            elif isinstance(decl, CompositeDecl):
-                self.composite(decl)
-            elif isinstance(decl, UnionDecl):
-                self.union(decl)
+            match decl:
+                case ConstDecl():
+                    self.type_ref(decl.type, _Scope())
+                    self.expr(decl.value, _Scope())
+                case EnumDecl():
+                    self.enum(decl)
+                case BitfieldDecl():
+                    self.bitfield(decl)
+                case CompositeDecl():
+                    self.composite(decl)
+                case UnionDecl():
+                    self.union(decl)
 
     # --- declarations ---
 
@@ -151,12 +151,15 @@ class _Resolver:
                 self.declare(scope.fields, member, "field", f" in {kind} '{decl.name}'")
                 self.sema.owner[member] = decl
         for member in decl.members:
-            if isinstance(member, Padding):
-                self.expr(member.size, scope)
-            elif isinstance(member, Field):
-                self.field(member, scope)
-                if scope.fields.get(member.name) is member:
-                    scope.visible[member.name] = member
+            match member:
+                case Padding():
+                    for expr in (member.size, member.condition):
+                        if expr is not None:
+                            self.expr(expr, scope)
+                case Field():
+                    self.field(member, scope)
+                    if scope.fields.get(member.name) is member:
+                        scope.visible[member.name] = member
         everything = _Scope(scope.fields, scope.fields)
         for expr in decl.validations + decl.assertions:
             self.expr(expr, everything)
@@ -221,22 +224,26 @@ class _Resolver:
     # --- references ---
 
     def type_ref(self, node: TypeRef, scope: _Scope) -> None:
-        if isinstance(node, NamedType):
-            target = self.globals.get(node.name)
-            if target is None:
+        match node:
+            case NamedType():
+                self.named_type(node)
+            case BytesType():
+                self.expr(node.length, scope)
+            case ArrayType():
+                self.type_ref(node.element, scope)
+                if node.count is not None:
+                    self.expr(node.count, scope)
+
+    def named_type(self, node: NamedType) -> None:
+        match self.globals.get(node.name):
+            case None:
                 self.sema.error(node, "unknown-name", f"unknown type '{node.name}'")
-            elif isinstance(target, FormatDecl):
+            case FormatDecl():
                 self.sema.error(node, "not-a-type", f"format '{node.name}' cannot be used as a field type")
-            elif not isinstance(target, TYPE_DECLARATIONS):
-                self.sema.error(node, "not-a-type", f"{describe(target)} is not a type")
-            else:
+            case EnumDecl() | BitfieldDecl() | StructDecl() | UnionDecl() as target:
                 node.target = target
-        elif isinstance(node, BytesType):
-            self.expr(node.length, scope)
-        elif isinstance(node, ArrayType):
-            self.type_ref(node.element, scope)
-            if node.count is not None:
-                self.expr(node.count, scope)
+            case target:
+                self.sema.error(node, "not-a-type", f"{describe(target)} is not a type")
 
     def expr(self, expr: Expr, scope: _Scope) -> None:
         for node in walk(expr):

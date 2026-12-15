@@ -12,6 +12,7 @@ from support.build import (
     format_,
     module,
     op,
+    pad,
     struct,
     switch,
     union,
@@ -168,3 +169,13 @@ def test_array_count_names_are_resolved():
     m = module(format_("F", field("n", "u8"), field("items", array("u16", "n"))))
     assert codes(m) == []
     assert decls(m)[0].members[1].type.count.target is decls(m)[0].members[0]
+
+
+def test_padding_size_and_condition_are_resolved():
+    m = module(format_("F", field("n", "u8"), pad(1, if_=op("n", "!=", 0))))
+    assert codes(m) == []
+    assert decls(m)[0].members[1].condition.left.target is decls(m)[0].members[0]
+    m = module(
+        format_("F", pad(1, if_=op("missing", "!=", 0)), pad("n", if_=op("n", "!=", 0)), field("n", "u8"))
+    )
+    assert codes(m) == ["sema.unknown-name", "sema.use-before-declaration", "sema.use-before-declaration"]

@@ -17,6 +17,7 @@ from support.build import (
     last,
     module,
     op,
+    pad,
     remaining,
     self_,
     string,
@@ -233,3 +234,13 @@ def test_one_error_does_not_cascade():
     assert codes(fmt(field("x", "u8", where=op(op("missing", "+", 1), ">", op("n", "*", 2))))) == [
         "sema.unknown-name"
     ]
+
+
+def test_padding_condition_is_a_boolean():
+    assert codes(fmt(pad(1, if_=op("n", ">", 0)))) == []
+    assert codes(fmt(pad(1, if_="n"))) == ["sema.type-mismatch"]
+
+
+def test_arity_message_names_the_expected_count():
+    [diagnostic] = analyze(fmt(field("x", "u8", where=op(call("len", "n", "n"), "==", 0)))).diagnostics
+    assert diagnostic.message == "len takes 1 argument, not 2"

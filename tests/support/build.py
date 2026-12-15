@@ -180,8 +180,8 @@ def using(algorithm: str, *covers: str) -> Checksum:
     return Checksum(algorithm=algorithm, covers=[Ref(name=name) for name in covers])
 
 
-def pad(size) -> Padding:
-    return Padding(size=ex(size))
+def pad(size, if_=None) -> Padding:
+    return Padding(size=ex(size), condition=None if if_ is None else ex(if_))
 
 
 # --- declarations ---
