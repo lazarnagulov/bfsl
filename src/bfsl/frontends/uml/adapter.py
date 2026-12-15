@@ -413,7 +413,9 @@ class _Translator:
 
     def padding(self, prop: ElementTree.Element) -> Padding | None:
         size = self.expression(prop, "size", self.required(prop, "size"))
-        return Padding(size=size) if size is not None else None
+        if size is None:
+            return None
+        return Padding(size=size, condition=self.expression(prop, "condition"))
 
     def field(self, prop: ElementTree.Element, stereotype: str) -> Field | None:
         field_type = self.base_type(prop)

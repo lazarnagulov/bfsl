@@ -1,0 +1,42 @@
+enum MessageKind: u8 {
+    TEXT = 1;
+    BINARY = 2;
+}
+
+bitfield MessageFlags: u8 {
+    bit_order msb_first;
+    compressed: bits[1];
+    reserved: bits[7] expect 0;
+}
+
+struct TextPayload {
+    encoding: u8;
+    content: bytes[$remaining];
+}
+
+struct BinaryPayload {
+    content: bytes[$remaining];
+}
+
+struct UnknownPayload {
+    content: bytes[$remaining];
+}
+
+union Payload {
+    text: TextPayload;
+    binary: BinaryPayload;
+    unknown: UnknownPayload;
+}
+
+format Message {
+    endian big;
+    magic: bytes[2] expect hex("BF 01");
+    kind: MessageKind;
+    flags: MessageFlags;
+
+    payload: Payload switch kind {
+        TEXT => text;
+        BINARY => binary;
+        default => unknown;
+    };
+}
