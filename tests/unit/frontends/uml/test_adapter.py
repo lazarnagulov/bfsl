@@ -5,6 +5,7 @@ from bfsl.frontends.uml.adapter import MDZIP_MODEL_ENTRY, UmlResult, load_uml, t
 from bfsl.ir import (
     ArrayType,
     Binary,
+    BinaryOp,
     BitfieldDecl,
     BitOrder,
     ConstDecl,
@@ -93,8 +94,37 @@ def test_format_fields_and_padding() -> None:
     assert isinstance(sig, Field) and sig.expect is not None
     assert isinstance(length, Field) and length.endian is Endian.BIG and length.condition is not None
     assert isinstance(pad, Padding) and isinstance(pad.size, IntLiteral) and pad.size.value == 3
+    assert pad.condition is None
     assert fmt.loc is not None and fmt.loc.element == "c"
     assert sig.loc is not None and sig.loc.element == "a"
+
+
+def test_conditional_padding() -> None:
+    # struct S { n: u8; if n != 0 { a: u8; pad[1]; } }
+    result = xmi(
+        cls("s", "S", prop("n", "n", "u8") + prop("a", "a", "u8") + prop("p", "pad", "u8")),
+        "<BFSL:BFSLStruct base_Class='s'/>"
+        "<BFSL:BFSLField base_Property='n'/>"
+        "<BFSL:BFSLField base_Property='a' condition='n != 0'/>"
+        "<BFSL:BFSLPadding base_Property='p' size='1' condition='n != 0'/>",
+    )
+    assert result.diagnostics == []
+    assert check_invariants(result.module) == []
+    (struct,) = result.module.declarations
+    assert isinstance(struct, StructDecl)
+    _, a, pad = struct.members
+    expected = Binary(op=BinaryOp.NE, left=Name(name="n"), right=IntLiteral(value=0))
+    assert isinstance(a, Field) and a.condition is not None and equivalent(a.condition, expected)
+    assert isinstance(pad, Padding) and pad.condition is not None and equivalent(pad.condition, expected)
+    assert pad.condition.loc is not None and pad.condition.loc.element == "p"
+
+
+def test_reports_invalid_padding_condition() -> None:
+    result = xmi(
+        cls("s", "S", prop("p", "pad", "u8")),
+        "<BFSL:BFSLStruct base_Class='s'/><BFSL:BFSLPadding base_Property='p' size='1' condition='n !='/>",
+    )
+    assert codes(result) == ["uml.expression"]
 
 
 def test_fixed_count_array() -> None:
@@ -218,7 +248,7 @@ def test_class_owned_association_end_is_a_field() -> None:
         + cls("c", "File", prop("b", "magic", "u8") + end)
         + association,
         "<BFSL:BFSLStruct base_Class='h'/><BFSL:BFSLField base_Property='a'/>"
-        "<BFSL:BFSLFormat base_Class='c'/><BFSL:BFSLField base_Property='b'/>"
+        "<BFSL:BFSLFormat base_Class='c' endian='big'/><BFSL:BFSLField base_Property='b'/>"
         "<BFSL:BFSLField base_Property='end'/>",
     )
     assert result.diagnostics == []

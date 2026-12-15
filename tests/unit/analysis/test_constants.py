@@ -26,7 +26,16 @@ from support.build import (
 )
 
 from bfsl.analysis import analyze
-from bfsl.analysis.constants import decode_ascii, decode_hex
+from bfsl.analysis.functions import (
+    FUNCTIONS,
+    Function,
+    InvalidArgument,
+    Param,
+    Phase,
+    decode_ascii,
+    decode_hex,
+)
+from bfsl.analysis.semantics import INT
 
 
 def codes(m) -> list[str | None]:
@@ -261,3 +270,32 @@ def test_where_conditions_are_not_constants():
 def test_struct_used_only_for_layout_has_no_values():
     m = module(struct("S", field("a", "u8")))
     assert analyze(m).values == {}
+
+
+def test_compile_time_builtins_are_checked_wherever_they_appear():
+    m = module(
+        format_("F", field("n", "u8"), field("b", bytes_(1), where=op(value(), "==", call("zeros", "n"))))
+    )
+    assert codes(m) == ["sema.not-constant"]
+    m = module(format_("F", field("b", bytes_(1), where=op(value(), "==", hex_("zz")))))
+    assert codes(m) == ["sema.invalid-literal"]
+
+
+def _clamp(low: int, high: int, n: int) -> int:
+    if low > high:
+        raise InvalidArgument("empty-range", "clamp needs low <= high", index=1)
+    return max(low, min(high, n))
+
+
+@pytest.fixture
+def clamp(monkeypatch):
+    """A three-parameter compile-time built-in, to show the table is not tied to one argument."""
+    params = (Param.INTEGER, Param.INTEGER, Param.INTEGER)
+    monkeypatch.setitem(FUNCTIONS, "clamp", Function(params, INT, Phase.COMPILE, _clamp))
+
+
+def test_builtins_with_several_parameters(clamp):
+    assert const_value(const("C", "u8", call("clamp", 1, 10, op(6, "*", 3)))) == 10
+    assert codes(module(const("C", "u8", call("clamp", 1, 10)))) == ["sema.arity"]
+    assert codes(module(const("C", "u8", call("clamp", 1, hex_("00"), 3)))) == ["sema.type-mismatch"]
+    assert codes(module(const("C", "u8", call("clamp", 9, 1, 3)))) == ["sema.empty-range"]
