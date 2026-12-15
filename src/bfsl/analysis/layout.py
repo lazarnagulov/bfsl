@@ -96,7 +96,6 @@ def compute_layout(module: Module, semantics: Semantics) -> ModuleLayout:
 
 
 def _static_int(semantics: Semantics, expr: Expr | None) -> int | None:
-    """The integer value of a constant expression, or None if it has none (or is not an int)."""
     if expr is None:
         return None
     value = semantics.value_of(expr)
