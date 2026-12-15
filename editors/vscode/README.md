@@ -35,7 +35,6 @@ The generator reads the languages of the installed `bfsl` project; the grammar p
 ## Known limitations
 
 - textX-LS reads the project version from `[project] version` in `pyproject.toml` and uses it as the extension's version, so the version must stay static (not `dynamic`). Otherwise the extension is generated with version `None` and VS Code refuses to install it.
-
 - textx-gen-coloring parses the grammar with textX's own `.tx` grammar. In textX 4.4.0 that grammar requires an RREL in every reference with a match rule (fixed upstream in textX/textX#447, not yet released), so `NamedType` in `bfsl.tx` gives its reference the explicit RREL `^declarations`. It resolves the same types as the default lookup.
-- The generated highlighting comes from the grammar alone: keywords and punctuation are colored, but identifiers, `$value`/`$remaining` and hexadecimal literals are not.
+- The generated highlighting comes from the grammar alone: keywords and punctuation are colored, but identifiers, `$value`/`$remaining` and hexadecimal literals are not. textx-gen-vscode also HTML-escapes the operator patterns, so `=>`, `<=`, `>=`, `&&`, `<<` and `>>` are not colored.
 - textX stops at the first error, so at most one error is shown per file.
