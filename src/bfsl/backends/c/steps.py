@@ -11,6 +11,13 @@ class StepKind(enum.StrEnum):
     CHECK_EXPECT_INT = "check_expect_int"
     SKIP_PADDING = "skip_padding"
     CONDITION_GUARD = "condition_guard"
+    INIT_VEC = "init_vec"
+    READ_BYTES = "read_bytes"
+    CHECK_WHERE = "check_where"
+    READ_ARRAY = "read_array"
+    SWITCH = "switch"
+    CHECKSUM = "checksum"
+    CHECK_VALIDATE = "check_validate"
 
 
 @_step
@@ -50,4 +57,94 @@ class ConditionGuardStep:
     body_steps: list[Step] = field(default_factory=list)
 
 
-Step = ReadIntStep | CheckExpectIntStep | SkipPaddingStep | ConditionGuardStep
+@_step
+class InitVecStep:
+    kind: StepKind = StepKind.INIT_VEC
+    field_name: str = ""
+    vec_expr: str = ""
+    elem_size_expr: str = "sizeof(uint8_t)"
+    reserve_expr: str | None = None
+
+
+@_step
+class ReadBytesStep:
+    kind: StepKind = StepKind.READ_BYTES
+    field_name: str = ""
+    vec_expr: str = ""
+    length_expr: str | None = None
+    raw_length_kind: str = ""
+    offset_expr: str = "cursor.pos"
+
+
+@_step
+class CheckWhereStep:
+    kind: StepKind = StepKind.CHECK_WHERE
+    field_name: str = ""
+    c_cond_expr: str | None = None
+    raw_cond_kind: str = ""
+    offset_expr: str = "cursor.pos"
+
+
+@_step
+class ReadArrayStep:
+    kind: StepKind = StepKind.READ_ARRAY
+    field_name: str = ""
+    vec_expr: str = ""
+    elem_c_type: str = "uint8_t"
+    count_expr: str | None = None
+    raw_count_kind: str = ""
+    elem_steps: list[Step] = field(default_factory=list)
+    elem_var_expr: str = "elem"
+    offset_expr: str = "cursor.pos"
+
+
+@dataclass(frozen=True)
+class SwitchCase:
+    c_case_expr: str | None = None
+    raw_case_kind: str = ""
+    steps: list[Step] = field(default_factory=list)
+
+
+@_step
+class SwitchStep:
+    kind: StepKind = StepKind.SWITCH
+    field_name: str = ""
+    c_selector_expr: str | None = None
+    raw_selector_kind: str = ""
+    cases: list[SwitchCase] = field(default_factory=list)
+    default_steps: list[Step] = field(default_factory=list)
+    offset_expr: str = "cursor.pos"
+
+
+@_step
+class ChecksumStep:
+    kind: StepKind = StepKind.CHECKSUM
+    field_name: str = ""
+    offset_expr: str = "0"
+    length_expr: str | None = None
+    expected_expr: str | None = None
+    raw_spec_kind: str = ""
+
+
+@_step
+class CheckValidateStep:
+    kind: StepKind = StepKind.CHECK_VALIDATE
+    name: str = ""
+    c_cond_expr: str | None = None
+    raw_cond_kind: str = ""
+    offset_expr: str = "cursor.pos"
+
+
+Step = (
+    ReadIntStep
+    | CheckExpectIntStep
+    | SkipPaddingStep
+    | ConditionGuardStep
+    | InitVecStep
+    | ReadBytesStep
+    | CheckWhereStep
+    | ReadArrayStep
+    | SwitchStep
+    | ChecksumStep
+    | CheckValidateStep
+)
