@@ -49,6 +49,10 @@ This project requires **Python 3.13+**.
    pip install -e ".[dev]"
    ```
 
+### Editor Support
+
+VS Code support for `.bfsl` files (highlighting and syntax/model errors) comes from textX-LS. See [`editors/vscode/README.md`](editors/vscode/README.md) for setup.
+
 ### Running Checks Locally
 
 Before opening a pull request, run the linter, formatter, typechecker, and test suite locally to match the CI pipeline:
