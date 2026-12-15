@@ -57,6 +57,8 @@ from bfsl.ir import (
     walk,
 )
 
+LayoutCallEvaluator = Callable[[Call], Value]
+
 
 def int_range(kind: IntKind) -> range:
     if kind.signed:
@@ -76,9 +78,18 @@ def evaluate_constants(sema: Semantics) -> None:
     _Evaluator(sema).run()
 
 
+def evaluate_layout_expr(sema: Semantics, expr: Expr, layout_call: LayoutCallEvaluator) -> Value | None:
+    evaluator = _Evaluator(sema, layout_call=layout_call)
+    try:
+        return evaluator.value(expr)
+    except (NotConstant, _Reported):
+        return None
+
+
 class _Evaluator:
-    def __init__(self, sema: Semantics) -> None:
+    def __init__(self, sema: Semantics, layout_call: LayoutCallEvaluator | None = None) -> None:
         self.sema = sema
+        self.layout_call = layout_call
         self.in_progress: set[Node] = set()
         self.failed: set[Node] = set()
 
@@ -298,6 +309,8 @@ class _Evaluator:
         function = FUNCTIONS.get(expr.function)
         if function is None or len(expr.args) != function.arity:
             raise _Reported  # reported by type checking
+        if function.phase is Phase.LAYOUT and self.layout_call is not None:
+            return self.layout_call(expr)
         if function.evaluate is None:
             raise NotConstant  # known after layout analysis or when parsing
         args = [self.argument(param, arg) for param, arg in zip(function.params, expr.args, strict=True)]
