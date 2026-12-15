@@ -1,9 +1,9 @@
 {% for bf in bitfields %}
-/* bitfield {{ bf.name }} (order: {{ bf.bit_order }}) */
+/* bitfield {{ bf.name }} (order: {{ bf.bit_order }}{% if bf.byte_size is not none %}, size: {{ bf.byte_size }}B{% endif %}) */
 typedef struct {{ bf.c_type_name }} {
     {{ bf.c_storage_type }} raw;
 {% for m in bf.members %}
-    uint64_t {{ m.c_field_name }}; /* TODO: refine type/width ({{ m.width_kind }}) */
+    {{ m.c_type }} {{ m.c_field_name }};
 {% endfor %}
 } {{ bf.c_type_name }};
 

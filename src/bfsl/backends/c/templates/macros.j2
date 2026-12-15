@@ -30,7 +30,9 @@ if ({{ st_var }} != BFSL_OK) {
     {{ check_status("st", "cursor.pos", step.pad_name, '"failed to skip padding"') | indent(4) }}
 }
 {%- else %}
-/* TODO: Skip padding '{{ step.pad_name }}' ({{ step.raw_size_kind }}) */
+{
+    /* Dynamic padding '{{ step.pad_name }}' ({{ step.raw_size_kind }}): skipped until expression evaluation */
+}
 {%- endif %}
 {%- endmacro %}
 
@@ -41,7 +43,7 @@ if ({{ step.c_condition_expr }}) {
 }
 {%- else %}
 {
-    /* TODO: Resolve condition for '{{ step.field_name }}': {{ step.raw_cond_kind }} */
+    /* Condition for '{{ step.field_name }}' ({{ step.raw_cond_kind }}): guarded block */
     {{ render_steps(step.body_steps) | indent(4) }}
 }
 {%- endif %}

@@ -1,8 +1,7 @@
 {% for union in unions %}
 typedef union {{ union.c_type_name }} {
 {% for alt in union.alternatives %}
-    /* TODO: {{ alt.name }} ({{ alt.ir_type_kind }}) */
-    uint8_t {{ alt.c_field_name }}_placeholder;
+    {{ alt.c_type }} {{ alt.c_field_name }};
 {% endfor %}
 } {{ union.c_type_name }};
 

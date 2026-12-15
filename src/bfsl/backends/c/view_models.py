@@ -53,6 +53,8 @@ class BitfieldMemberView(View):
     name: str
     c_field_name: str
     width_kind: str
+    c_type: str = "uint64_t"
+    width_bits: int | None = None
     has_expect: bool = False
     has_where: bool = False
 
@@ -63,6 +65,7 @@ class BitfieldView(View):
     c_type_name: str
     c_storage_type: str
     bit_order: str
+    byte_size: int | None = None
     members: list[BitfieldMemberView] = field(default_factory=list)
 
 
@@ -72,6 +75,9 @@ class MemberView(View):
     c_name: str
     kind: MemberKind
     ir_type_kind: str
+    c_type: str = "uint8_t"
+    offset: int | None = None
+    size: int | None = None
     declared_endian: str | None = None
     has_condition: bool = False
     has_repeat: bool = False
@@ -90,6 +96,7 @@ class CompositeView(View):
     kind: CompositeKind
     parse_fn_name: str | None = None
     declared_endian: str | None = None
+    byte_size: int | None = None
     members: list[MemberView] = field(default_factory=list)
     validation_count: int = 0
     assertion_count: int = 0
@@ -104,6 +111,8 @@ class UnionAlternativeView(View):
     name: str
     c_field_name: str
     ir_type_kind: str
+    c_type: str = "uint8_t"
+    size: int | None = None
 
 
 @_view
@@ -112,6 +121,7 @@ class UnionView(View):
     c_type_name: str
     read_fn_name: str
     free_fn_name: str
+    byte_size: int | None = None
     alternatives: list[UnionAlternativeView] = field(default_factory=list)
 
 

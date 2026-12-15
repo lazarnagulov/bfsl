@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-from bfsl.backends import Backend
+from bfsl.backends import AnalysisContext, Backend
 from bfsl.backends.c.generator import CGenerator
 from bfsl.ir.nodes import Module
 from bfsl.settings import Settings
@@ -12,7 +11,7 @@ from bfsl.settings import Settings
 class CBackend(Backend):
     target: str = "c"
 
-    def __init__(self, generator: CGenerator, analysis: Any = None) -> None:
+    def __init__(self, generator: CGenerator, analysis: AnalysisContext | None = None) -> None:
         self.generator = generator
         self.analysis = analysis
 
