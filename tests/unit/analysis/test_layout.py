@@ -176,6 +176,7 @@ def test_repeated_field_has_an_offset_but_no_size():
     s = struct("S", field("a", "u8"), repeated("u8", "xs"), field("b", "u8"))
     assert table(layout_of(module(s)), s) == [("a", 0, 1), ("xs", 1, None), ("b", None, 1)]
 
+
 @pytest.mark.parametrize("size_clause", [None, 4])
 def test_switch_field_has_an_offset_but_no_size(size_clause):
     u = union("U", a="u8", b="u32")
@@ -755,6 +756,7 @@ def test_png_layout():
         ("crc", None, 4),
     ]
     assert table(lay, png_file) == [("signature", 0, 8), ("chunks", 8, None)]
+
 
 def test_data_packet_layout():
     m = examples.data_packet()
