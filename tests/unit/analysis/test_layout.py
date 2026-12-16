@@ -172,13 +172,12 @@ def test_field_with_a_length_from_another_field():
     assert lay.composites[s].size is None
 
 
-def test_repeated_field_has_no_offset_and_no_size():
+def test_repeated_field_has_an_offset_but_no_size():
     s = struct("S", field("a", "u8"), repeated("u8", "xs"), field("b", "u8"))
-    assert table(layout_of(module(s)), s) == [("a", 0, 1), ("xs", None, None), ("b", None, 1)]
-
+    assert table(layout_of(module(s)), s) == [("a", 0, 1), ("xs", 1, None), ("b", None, 1)]
 
 @pytest.mark.parametrize("size_clause", [None, 4])
-def test_switch_field_has_no_offset_and_no_size(size_clause):
+def test_switch_field_has_an_offset_but_no_size(size_clause):
     u = union("U", a="u8", b="u32")
     s = struct(
         "S",
@@ -186,7 +185,7 @@ def test_switch_field_has_no_offset_and_no_size(size_clause):
         field("x", "U", size=size_clause, switch=switch("k", [(1, "a")], default="b")),
         field("t", "u8"),
     )
-    assert table(layout_of(module(u, s)), s) == [("k", 0, 1), ("x", None, None), ("t", None, 1)]
+    assert table(layout_of(module(u, s)), s) == [("k", 0, 1), ("x", 1, None), ("t", None, 1)]
 
 
 def test_field_of_a_dynamic_struct_type():
@@ -752,11 +751,10 @@ def test_png_layout():
     assert table(lay, chunk) == [
         ("length", 0, 4),
         ("chunk_type", 4, 4),
-        ("data", None, None),
+        ("data", 8, None),
         ("crc", None, 4),
     ]
-    assert table(lay, png_file) == [("signature", 0, 8), ("chunks", None, None)]
-
+    assert table(lay, png_file) == [("signature", 0, 8), ("chunks", 8, None)]
 
 def test_data_packet_layout():
     m = examples.data_packet()
@@ -783,9 +781,9 @@ def test_messages_layout():
     assert table(lay, message) == [
         ("kind", 0, 1),
         ("length", 1, 2),
-        ("payload", None, None),
+        ("payload", 3, None),
         ("crc", None, 4),
     ]
     assert table(lay, option) == [("kind", 0, 1), ("length", 1, 1), ("data", 2, None)]
-    assert table(lay, option_list) == [("options", None, None)]
-    assert table(lay, c_string) == [("name", None, None)]
+    assert table(lay, option_list) == [("options", 0, None)]
+    assert table(lay, c_string) == [("name", 0, None)]

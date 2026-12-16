@@ -37,6 +37,7 @@ from bfsl.ir import (
     UnionAlternative,
     UnionDecl,
 )
+from bfsl.ir.nodes import RepeatKind
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,8 @@ class _MinSizes:
         if isinstance(member, Padding):
             return self._length(member.size)
         if member.repeat is not None:
+            if member.repeat.kind == RepeatKind.UNTIL and isinstance(member.type, ArrayType):
+                return self.of_type(member.type.element)
             return 0
         if member.size is not None:
             return self._length(member.size)
@@ -420,15 +423,14 @@ class _LayoutAnalyzer:
                 cursor = self._advance_cursor(cursor, pad_size, member.condition is not None)
                 continue
 
-            is_dynamic = (
-                member.condition is not None or member.repeat is not None or member.switch is not None
-            )
+            is_optional = member.condition is not None
+            is_dynamic = is_optional or member.repeat is not None or member.switch is not None
             field_size = self._field_size(member)
             if member.repeat is not None:
                 self._check_repeated_element(member)
             if is_dynamic:
                 field_size = None
-            field_offset = cursor if not is_dynamic else None
+            field_offset = None if is_optional else cursor
             field_layouts[member] = FieldLayout(field=member, offset=field_offset, size=field_size)
             cursor = self._advance_cursor(cursor, field_size, is_dynamic)
 
