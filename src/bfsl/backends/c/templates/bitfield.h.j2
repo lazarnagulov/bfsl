@@ -1,12 +1,27 @@
 {% for bf in bitfields %}
-/* bitfield {{ bf.name }} (order: {{ bf.bit_order }}) */
+/* bitfield {{ bf.name }} (order: {{ bf.bit_order }}{% if bf.byte_size is not none %}, storage: {{ bf.byte_size }}B{% endif %}) */
 typedef struct {{ bf.c_type_name }} {
     {{ bf.c_storage_type }} raw;
-{% for m in bf.members %}
-    uint64_t {{ m.c_field_name }}; /* TODO: refine type/width ({{ m.width_kind }}) */
-{% endfor %}
 } {{ bf.c_type_name }};
 
-bfsl_status bfsl_read_{{ bf.name | lower }}(bfsl_cursor* cursor, {{ bf.c_type_name }}* out);
+bfsl_status {{ bf.read_fn_name }}(bfsl_cursor* cursor, {{ bf.c_type_name }}* out);
+
+{% for m in bf.members %}
+static inline bool {{ bf.c_type_name }}_get_{{ m.c_field_name }}(const {{ bf.c_type_name }}* bf, {{ m.c_type }}* out) {
+    if (!bf || !out) return false;
+    uint64_t raw_val = 0;
+    if (!bfsl_extract_bits(
+            (uint64_t)bf->raw,
+            (uint8_t)({{ bf.byte_size or 1 }}u * 8u),
+            (uint8_t){{ m.bit_offset }}u,
+            (uint8_t){{ m.width_bits }}u,
+            {{ "BFSL_BIT_ORDER_MSB" if bf.bit_order == "msb_first" else "BFSL_BIT_ORDER_LSB" }},
+            &raw_val)) {
+        return false;
+    }
+    *out = ({{ m.c_type }})raw_val;
+    return true;
+}
+{% endfor %}
 
 {% endfor %}

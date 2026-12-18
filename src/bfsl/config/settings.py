@@ -92,6 +92,18 @@ def _matches_expected_type(value: Any, annotation: Any) -> bool:
     if origin is Literal:
         return any(type(value) is type(opt) and value == opt for opt in get_args(annotation))
 
+    if origin in (dict, Mapping):
+        if not isinstance(value, Mapping):
+            return False
+        args = get_args(annotation)
+        if len(args) == 2:
+            key_t, val_t = args
+            return all(
+                _matches_expected_type(k, key_t) and _matches_expected_type(v, val_t)
+                for k, v in value.items()
+            )
+        return True
+
     if origin is not None:
         args = get_args(annotation)
         return any(_matches_expected_type(value, arg) for arg in args)

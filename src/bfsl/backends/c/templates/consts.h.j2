@@ -1,12 +1,26 @@
-#ifndef BFSL_{{ upper_name }}_CONSTS_H
-#define BFSL_{{ upper_name }}_CONSTS_H
+{% import "macros.j2" as m %}
+{{ m.auto_generated_banner() }}
+{{ m.guard_open("BFSL_" ~ upper_name ~ "_CONSTS_H", header_guard | default("include_guard")) }}
 
 {% for const in constants %}
 {% if const.c_expr is not none %}
 #define {{ const.macro_name }} {{ const.c_expr }}
 {% else %}
-/* TODO: {{ const.macro_name }} ({{ const.raw_kind }}) pending semantic/constant evaluation */
+/* {{ const.macro_name }} ({{ const.raw_kind }}): non-integer or unresolved constant */
 {% endif %}
 {% endfor %}
 
-#endif // BFSL_{{ upper_name }}_CONSTS_H
+{% if emit_layout_constants | default(true) %}
+{% for comp in structs + formats %}
+{% if comp.byte_size is not none %}
+#define {{ comp.c_type_name | upper }}_SIZE {{ comp.byte_size }}
+{% endif %}
+{% endfor %}
+{% for bf in bitfields %}
+{% if bf.byte_size is not none %}
+#define {{ bf.c_type_name | upper }}_SIZE {{ bf.byte_size }}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{{ m.guard_close("BFSL_" ~ upper_name ~ "_CONSTS_H", header_guard | default("include_guard")) }}
