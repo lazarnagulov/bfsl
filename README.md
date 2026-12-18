@@ -11,7 +11,7 @@ bfsl/
 │   ├── ir/                         # Member 3: IR classes, invariants, source locations
 │   ├── diagnostics.py              # Member 3: one diagnostic type used everywhere
 │   ├── frontends/
-│   │   ├── text/                   # Member 2: grammar (.tx), textX → IR adapter
+│   │   ├── text/                   # Member 2: grammar (.tx), textX language registration, textX → IR adapter
 │   │   └── uml/                    # Member 4: XMI reader, XMI → IR adapter
 │   ├── config/                     # Member 1: backend and frontend settings (pyproject.toml, bfsl.toml)
 │   ├── analysis/
@@ -48,6 +48,10 @@ This project requires **Python 3.13+**.
    ```bash
    pip install -e ".[dev]"
    ```
+
+### Editor Support
+
+VS Code support for `.bfsl` files (highlighting and syntax/model errors) comes from textX-LS. See [`editors/vscode/README.md`](editors/vscode/README.md) for setup.
 
 ### Running Checks Locally
 

@@ -44,8 +44,8 @@ def test_message_example_from_old_readme(metamodel: Any) -> None:
     payload = message.members[-1]
     assert payload.type.ref is declarations["Payload"]
     assert payload.switch.discriminant.name == "kind"
-    assert [case.alternative for case in payload.switch.cases] == ["text", "binary"]
-    assert payload.switch.default == "unknown"
+    assert [case.alternative.name for case in payload.switch.cases] == ["text", "binary"]
+    assert payload.switch.default.name == "unknown"
 
 
 def test_declarations(parse: Parse) -> None:
@@ -101,7 +101,8 @@ def test_fields(parse: Parse) -> None:
     assert rest.repeat.kind == "while"
     assert (rule(padding), padding.size.value) == ("Padding", 2)
     assert [rule(member) for member in conditional.members] == ["Field", "Padding"]
-    assert (crc.checksum.algorithm, crc.checksum.covers) == ("crc32", ["kind", "count"])
+    assert crc.checksum.algorithm == "crc32"
+    assert [ref.name for ref in crc.checksum.covers] == ["kind", "count"]
     assert len(declaration.assertions) == 1
     assert len(declaration.validations) == 1
 
@@ -129,7 +130,7 @@ def test_builtin_values(expression: Parse, name: str) -> None:
 
 def test_levels_without_an_operator_are_removed(expression: Parse) -> None:
     assert rule(expression("x")) == "Name"
-    assert rule(expression("(x)")) == "Name"
+    assert rule(expression("(x)").expression) == "Name"
 
 
 def test_member_access(expression: Parse) -> None:

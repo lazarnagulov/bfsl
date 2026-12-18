@@ -100,12 +100,12 @@ Field:
 Switch:
     'switch' discriminant=Expression '{'
         cases*=SwitchCase
-        ('default' '=>' default=Identifier ';')?
+        ('default' '=>' default=NameRef ';')?
     '}'
 ;
 
 SwitchCase:
-    value=Expression '=>' alternative=Identifier ';'
+    value=Expression '=>' alternative=NameRef ';'
 ;
 
 Repeat:
@@ -114,8 +114,14 @@ Repeat:
 
 Checksum:
     'using' algorithm=Identifier '{'
-        'covers' '=' '[' covers*=Identifier[','] ']' ';'
+        'covers' '=' '[' covers*=NameRef[','] ']' ';'
     '}'
+;
+
+// a name written in a clause (a switch alternative, a covered field); it is a rule of its own
+// so that textX keeps its position in the document
+NameRef:
+    name=Identifier
 ;
 
 Padding:
@@ -158,7 +164,7 @@ BytesType:
 
 // the name is matched with Identifier (not the default ID), so a keyword is never a type name
 NamedType:
-    ref=[TypeDecl:Identifier]
+    ref=[TypeDecl:Identifier|^declarations]
 ;
 
 IntKind:

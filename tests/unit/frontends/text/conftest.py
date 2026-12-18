@@ -2,7 +2,10 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from support import examples
 from textx import metamodel_for_language
+
+from bfsl.ir import Module
 
 
 @pytest.fixture(scope="session")
@@ -25,3 +28,9 @@ def expression(parse: Callable[[str], Any]) -> Callable[[str], Any]:
         return model.declarations[0].members[0].where
 
     return parse_expression
+
+
+@pytest.fixture
+def png_module() -> Callable[[], Module]:
+    """The PNG reference IR shared with the other tests (``tests/support/examples.py``)."""
+    return examples.png
