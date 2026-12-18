@@ -1,0 +1,23 @@
+{% import "macros.j2" as m %}
+{% for comp in structs + formats %}
+/* {{ "format" if comp.is_format else "struct" }} {{ comp.name }} (endian: {{ comp.declared_endian or "inherited" }}{% if comp.byte_size is not none %}, size: {{ comp.byte_size }}B{% endif %}) */
+typedef struct {{ comp.c_type_name }} {
+{% set ns = namespace(has_field=false) %}
+{% for mem in comp.members %}
+{% if mem.kind == "padding" %}
+    /* padding {{ mem.name }}{% if mem.size is not none %} ({{ mem.size }}B){% endif %} */
+{% else %}
+{% set ns.has_field = true %}
+{{ m.member_comment(mem) }}
+    {{ mem.c_type }} {{ mem.c_name }}{{ mem.array_suffix or "" }};
+{% endif %}
+{% endfor %}
+{% if not ns.has_field %}
+    uint8_t _empty;
+{% endif %}
+} {{ comp.c_type_name }};
+
+bfsl_status {{ comp.read_fn_name }}(bfsl_cursor* cursor, {{ comp.c_type_name }}* out);
+void {{ comp.free_fn_name }}({{ comp.c_type_name }}* value);
+
+{% endfor %}

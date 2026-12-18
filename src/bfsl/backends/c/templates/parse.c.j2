@@ -1,0 +1,24 @@
+{% import "macros.j2" as m %}
+{{ m.auto_generated_banner() }}
+#include "{{ name }}.h"
+#include <string.h>
+
+{% for pf in parse_functions %}
+bfsl_status {{ pf.fn_name }}(bfsl_reader* reader, {{ pf.struct_c_type }}* out, bfsl_diag* diag) {
+    if (!reader || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    bfsl_diag_reset(diag);
+    memset(out, 0, sizeof(*out));
+
+    bfsl_cursor cursor;
+    bfsl_status st = bfsl_cursor_init(&cursor, reader);
+    {{ m.check_status("st", "0", "", '"failed to initialize cursor"') | indent(4) }}
+{% if pf.steps %}
+    {{ m.render_steps(pf.steps) | indent(4) }}
+{% endif %}
+
+    return BFSL_OK;
+}
+{% if not loop.last %}
+
+{% endif %}
+{% endfor %}

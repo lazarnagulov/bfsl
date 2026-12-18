@@ -1,0 +1,13 @@
+{% for enum in enums %}
+/* underlying: {{ enum.c_underlying_type }}, open: {{ enum.is_open }} */
+typedef enum {{ enum.c_type_name }} {
+{% for member in enum.members %}
+{% if member.value_expr is not none %}
+    {{ member.c_name }} = {{ member.value_expr }},
+{% else %}
+    {{ member.c_name }},
+{% endif %}
+{% endfor %}
+} {{ enum.c_type_name }};
+
+{% endfor %}
