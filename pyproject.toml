@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bfsl"
+# static, because textX-LS reads the version from here when it installs the project
+version = "0.1.0"
+description = "BFSL (Binary Format Specification Language): declarative binary format specifications compiled to C parsers and validators"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+dependencies = [
+    "textX>=4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8.0",
+    "ty>=0.0.1a0",
+    "textx-gen-coloring>=0.2.0",
+    "textx-gen-vscode>=0.3.0",
+]
+
+[project.scripts]
+bfsl = "bfsl.cli:main"
+
+[project.entry-points.textx_languages]
+bfsl = "bfsl.frontends.text:bfsl_language"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+extend-exclude = ["./src/bfsl/runtime/c"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ty.src]
+exclude = ["./src/bfsl/runtime/c"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+bfsl = [
+    "frontends/text/*.tx",
+    "runtime/c/*.h",
+    "runtime/c/*.c",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = ["--import-mode=importlib"]
