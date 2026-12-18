@@ -20,6 +20,6 @@ class CBackend(Backend):
         target_dir = output_dir
         target_dir.mkdir(parents=True, exist_ok=True)
 
-        self.generator.generate_consts_header(module, target_dir / "consts.h", analysis=self.analysis)
+        self.generator.generate_consts_header(module, target_dir / "module_consts.h", analysis=self.analysis)
         self.generator.generate_module_header(module, target_dir / "module.h", analysis=self.analysis)
         self.generator.generate_module_parsers(module, target_dir, analysis=self.analysis)
