@@ -93,17 +93,25 @@ class BitfieldMemberView(View):
     name: str
     c_field_name: str
     width_kind: str
+    bit_offset: int
     c_type: str = "uint64_t"
     width_bits: int | None = None
     has_expect: bool = False
     has_where: bool = False
 
     @classmethod
-    def from_member(cls, member: BitfieldMember, c_type: str, width_bits: int | None) -> Self:
+    def from_member(
+        cls,
+        member: BitfieldMember,
+        c_type: str,
+        bit_offset: int,
+        width_bits: int | None,
+    ) -> Self:
         return cls(
             name=member.name,
             c_field_name=member.name,
             width_kind=type(member.width).__name__,
+            bit_offset=bit_offset,
             c_type=c_type,
             width_bits=width_bits,
             has_expect=member.expect is not None,
@@ -115,6 +123,7 @@ class BitfieldMemberView(View):
 class BitfieldView(View):
     name: str
     c_type_name: str
+    read_fn_name: str
     c_storage_type: str
     bit_order: str
     byte_size: int | None = None
@@ -125,6 +134,7 @@ class BitfieldView(View):
         cls,
         decl: BitfieldDecl,
         c_type_name: str,
+        read_fn_name: str,
         c_storage: str,
         byte_size: int | None,
         members: list[BitfieldMemberView],
@@ -132,6 +142,7 @@ class BitfieldView(View):
         return cls(
             name=decl.name,
             c_type_name=c_type_name,
+            read_fn_name=read_fn_name,
             c_storage_type=c_storage,
             bit_order=decl.bit_order.value,
             byte_size=byte_size,

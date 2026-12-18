@@ -1,16 +1,18 @@
+{% import "macros.j2" as m %}
 {% for comp in structs + formats %}
 /* {{ "format" if comp.is_format else "struct" }} {{ comp.name }} (endian: {{ comp.declared_endian or "inherited" }}{% if comp.byte_size is not none %}, size: {{ comp.byte_size }}B{% endif %}) */
 typedef struct {{ comp.c_type_name }} {
-{% if comp.members %}
+{% set ns = namespace(has_field=false) %}
 {% for mem in comp.members %}
-{% if mem.offset is not none or mem.size is not none %}
-    /* {{ mem.kind }} {{ mem.name }}: {{ mem.ir_type_kind }}{% if mem.offset is not none %} @ {{ mem.offset }}{% endif %}{% if mem.size is not none %} ({{ mem.size }}B){% endif %} */
+{% if mem.kind == "padding" %}
+    /* padding {{ mem.name }}{% if mem.size is not none %} ({{ mem.size }}B){% endif %} */
 {% else %}
-    /* {{ mem.kind }} {{ mem.name }}: {{ mem.ir_type_kind }} */
-{% endif %}
+{% set ns.has_field = true %}
+{{ m.member_comment(mem) }}
     {{ mem.c_type }} {{ mem.c_name }}{{ mem.array_suffix or "" }};
+{% endif %}
 {% endfor %}
-{% else %}
+{% if not ns.has_field %}
     uint8_t _empty;
 {% endif %}
 } {{ comp.c_type_name }};

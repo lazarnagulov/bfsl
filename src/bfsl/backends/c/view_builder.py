@@ -123,11 +123,20 @@ def _field_c_type_and_suffix(
     type_ref: TypeRef, module_name: str, analysis: AnalysisContext | None
 ) -> tuple[str, str | None]:
     if isinstance(type_ref, BytesType):
-        raw_len = getattr(type_ref, "length", None) or getattr(type_ref, "size", None)
+        raw_len = type_ref.length if type_ref.length is not None else getattr(type_ref, "size", None)
         const_len = _const_int(raw_len, analysis)
-        if const_len is not None and const_len > 0:
-            return "uint8_t", f"[{const_len}]"
+        if const_len is not None and const_len >= 0:
+            return "uint8_t", f"[{const_len}]" if const_len > 0 else "[1]"
         return "bfsl_vec", None
+
+    if isinstance(type_ref, ArrayType):
+        const_count = _const_int(type_ref.count, analysis)
+        if const_count is not None and const_count > 0:
+            elem_type, elem_suffix = _field_c_type_and_suffix(type_ref.element, module_name, analysis)
+            suffix = f"[{const_count}]{elem_suffix or ''}"
+            return elem_type, suffix
+        return "bfsl_vec", None
+
     return _c_type_for_ref(type_ref, module_name), None
 
 
@@ -187,15 +196,23 @@ def _build_bitfield_view(
 ) -> BitfieldView:
     c_type_name = _named_c_type(module_name, decl)
     c_storage = _INT_KIND_TO_C.get(decl.storage, "uint8_t")
-    byte_size = analysis.layout.type_sizes.get(decl) if analysis is not None else None
+    bf_layout = analysis.layout.bitfields.get(decl) if analysis is not None else None
+    byte_size = (
+        bf_layout.size
+        if bf_layout is not None
+        else (analysis.layout.type_sizes.get(decl) if analysis is not None else None)
+    )
 
     members: list[BitfieldMemberView] = []
     for member in decl.members:
         width_bits = _const_int(member.width, analysis)
         c_type = _c_type_for_bits(width_bits) if width_bits is not None and width_bits > 0 else c_storage
-        members.append(BitfieldMemberView.from_member(member, c_type, width_bits))
+        member_layout = bf_layout.members.get(member) if bf_layout is not None else None
+        bit_offset = member_layout.bit_offset if member_layout is not None else 0
+        members.append(BitfieldMemberView.from_member(member, c_type, bit_offset, width_bits))
 
-    return BitfieldView.from_decl(decl, c_type_name, c_storage, byte_size, members)
+    read_fn_name = f"bfsl_read_{module_name.lower()}_{decl.name.lower()}"
+    return BitfieldView.from_decl(decl, c_type_name, read_fn_name, c_storage, byte_size, members)
 
 
 def _build_composite_view(
