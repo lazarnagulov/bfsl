@@ -27,7 +27,7 @@ class CBackend(Backend):
         formatter = NameFormatter.from_settings(settings)
         consts_name = f"{settings.module_name}_consts.h"
 
-        self.generator.generate_consts_header(
+        changed = self.generator.generate_consts_header(
             module,
             target_dir / consts_name,
             module_name=settings.module_name,
@@ -36,7 +36,8 @@ class CBackend(Backend):
             formatter=formatter,
             settings=settings,
         )
-        self.generator.generate_module_header(
+        print("consts changed ", changed)
+        changed = self.generator.generate_module_header(
             module,
             target_dir / f"{settings.module_name}.h",
             module_name=settings.module_name,
@@ -46,7 +47,8 @@ class CBackend(Backend):
             settings=settings,
             consts_header_name=consts_name,
         )
-        self.generator.generate_module_parsers(
+        print("module header changed ", changed)
+        changed = self.generator.generate_module_parsers(
             module,
             target_dir,
             module_name=settings.module_name,
@@ -57,3 +59,4 @@ class CBackend(Backend):
             formatter=formatter,
             settings=settings,
         )
+        print("parser changed ", changed)

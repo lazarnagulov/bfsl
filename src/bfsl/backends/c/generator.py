@@ -63,12 +63,16 @@ class TemplateRenderer:
     ) -> bool:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         resolved_newline = _resolve_newline(newline)
-        if output_path.exists():
-            existing = output_path.read_text(encoding="utf-8")
-            normalized_content = content.replace("\r\n", "\n") if resolved_newline == "\r\n" else content
-            if existing == normalized_content:
-                return False
-        output_path.write_text(content, encoding="utf-8", newline=resolved_newline)
+        eol = "\n" if resolved_newline is None else str(resolved_newline)
+
+        normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+        target_text = normalized.replace("\n", eol)
+        target_bytes = target_text.encode("utf-8")
+
+        if output_path.exists() and output_path.read_bytes() == target_bytes:
+            return False
+
+        output_path.write_bytes(target_bytes)
         return True
 
     def generate(
