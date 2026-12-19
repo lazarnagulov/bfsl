@@ -16,7 +16,30 @@ class LoadedConfig:
     source_label: str
 
 
-def find_config_table(start_dir: Path, *, config_path: Path | None = None) -> LoadedConfig | None:
+@dataclass(frozen=True)
+class LoadedSettings[S: Settings]:
+    settings: S
+    base_dir: Path
+    source_label: str | None = None
+    table_path: str | None = None
+
+
+def _extract_pyproject_bfsl(raw: Mapping[str, Any], path: Path) -> LoadedConfig:
+    tool = raw.get("tool")
+    tool_bfsl = tool.get("bfsl") if isinstance(tool, Mapping) else None
+    data = dict(tool_bfsl) if isinstance(tool_bfsl, Mapping) else {}
+    return LoadedConfig(
+        data=data,
+        base_dir=path.parent,
+        source_label=f"{path.name} [tool.bfsl]",
+    )
+
+
+def find_config_table(
+    start_dir: Path | None = None,
+    *,
+    config_path: Path | None = None,
+) -> LoadedConfig | None:
     if config_path is not None:
         resolved = config_path if config_path.is_absolute() else (Path.cwd() / config_path)
         resolved = resolved.resolve()
@@ -26,40 +49,33 @@ def find_config_table(start_dir: Path, *, config_path: Path | None = None) -> Lo
 
         raw = _read_toml_file(resolved)
         if resolved.name == "pyproject.toml":
-            tool = raw.get("tool")
-            tool_bfsl = tool.get("bfsl") if isinstance(tool, Mapping) else None
-            if not isinstance(tool_bfsl, Mapping):
-                return LoadedConfig(
-                    data={},
-                    base_dir=resolved.parent,
-                    source_label=f"{resolved.name} [tool.bfsl]",
-                )
-            return LoadedConfig(
-                data=dict(tool_bfsl),
-                base_dir=resolved.parent,
-                source_label=f"{resolved.name} [tool.bfsl]",
-            )
+            return _extract_pyproject_bfsl(raw, resolved)
 
         return LoadedConfig(data=raw, base_dir=resolved.parent, source_label=resolved.name)
 
-    return _load_from_filesystem(start_dir)
+    root_start = (start_dir or Path.cwd()).resolve()
+    return _load_from_filesystem(root_start)
 
 
 def load_settings[S: Settings](
     settings_cls: type[S],
-    start_dir: Path,
     *,
+    start_dir: Path | None = None,
     config_path: Path | None = None,
     overrides: Mapping[str, Any] | None = None,
     override_source: str = "<overrides>",
-) -> tuple[S, Path]:
+) -> LoadedSettings[S]:
+    cwd = Path.cwd().resolve()
     settings = settings_cls()
-    base_dir = Path.cwd()
+    base_dir = cwd
+    source_label: str | None = None
+    table_path: str | None = None
 
     loaded = find_config_table(start_dir, config_path=config_path)
     if loaded is not None:
         base_dir = loaded.base_dir
-        section_data, section_label = _extract_section_mapping(
+        source_label = loaded.source_label
+        section_data, table_path = _extract_section_mapping(
             loaded.data,
             settings_cls.section,
             loaded.source_label,
@@ -68,7 +84,7 @@ def load_settings[S: Settings](
             section_data,
             base_dir=base_dir,
             source_label=loaded.source_label,
-            table_path=section_label,
+            table_path=table_path,
         )
 
     settings = apply_overrides(
@@ -77,7 +93,12 @@ def load_settings[S: Settings](
         base_dir=base_dir,
         source_label=override_source,
     )
-    return settings, base_dir
+    return LoadedSettings(
+        settings=settings,
+        base_dir=base_dir,
+        source_label=source_label,
+        table_path=table_path,
+    )
 
 
 def _read_toml_file(path: Path) -> dict[str, Any]:
@@ -109,11 +130,7 @@ def _load_from_filesystem(start_dir: Path) -> LoadedConfig | None:
             raw = _read_toml_file(pyproject)
             tool = raw.get("tool")
             if isinstance(tool, Mapping) and isinstance(tool.get("bfsl"), Mapping):
-                return LoadedConfig(
-                    data=dict(tool["bfsl"]),
-                    base_dir=directory,
-                    source_label="pyproject.toml [tool.bfsl]",
-                )
+                return _extract_pyproject_bfsl(raw, pyproject)
 
     return None
 

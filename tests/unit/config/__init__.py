@@ -182,21 +182,21 @@ def test_load_settings_rejects_malformed_or_non_table_sections(tmp_path: Path, c
     cfg.write_text(content, encoding="utf-8")
 
     with pytest.raises(ConfigError, match=match):
-        load_settings(SampleSettings, tmp_path, config_path=cfg)
+        load_settings(SampleSettings, start_dir=tmp_path, config_path=cfg)
 
 
 def test_load_settings_missing_explicit_file_raises(tmp_path: Path):
     with pytest.raises(ConfigError, match="config file not found"):
-        load_settings(SampleSettings, tmp_path, config_path=tmp_path / "missing.toml")
+        load_settings(SampleSettings, config_path=tmp_path / "missing.toml")
 
 
 def test_load_settings_missing_section_returns_defaults(tmp_path: Path):
     cfg = tmp_path / "bfsl.toml"
     cfg.write_text("[other]\nx = 1\n", encoding="utf-8")
 
-    settings, base_dir = load_settings(SampleSettings, tmp_path, config_path=cfg)
-    assert base_dir == tmp_path.resolve()
-    assert settings == SampleSettings()
+    loaded = load_settings(SampleSettings, start_dir=tmp_path, config_path=cfg)
+    assert loaded.base_dir == tmp_path.resolve()
+    assert loaded.settings == SampleSettings()
 
 
 def test_load_settings_non_mapping_section_raises(tmp_path: Path):
@@ -204,4 +204,4 @@ def test_load_settings_non_mapping_section_raises(tmp_path: Path):
     cfg.write_text('[tools]\nsample = "nope"\n', encoding="utf-8")
 
     with pytest.raises(ConfigError, match="expected a table"):
-        load_settings(SampleSettings, tmp_path, config_path=cfg)
+        load_settings(SampleSettings, start_dir=tmp_path, config_path=cfg)

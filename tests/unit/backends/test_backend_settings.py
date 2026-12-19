@@ -33,28 +33,28 @@ struct = "s_"
         encoding="utf-8",
     )
 
-    settings, base_dir = load_settings(
+    loaded = load_settings(
         CGeneratorSettings,
-        tmp_path,
+        start_dir=tmp_path,
         config_path=cfg,
         overrides={"parser_layout": "single", "newline": None},
     )
 
-    assert base_dir == tmp_path.resolve()
-    assert settings.output_dir == tmp_path / "gen/c"
-    assert settings.module_name == "pkt"
-    assert settings.parser_layout == "single"
-    assert settings.parser_filename == "{module}_{format}.c"
-    assert settings.newline == "crlf"
-    assert settings.header_guard == "pragma_once"
-    assert settings.include_style == "angle"
-    assert settings.runtime_header == "test_bfsl_runtime.h"
-    assert settings.emit_layout_constants is False
-    assert settings.prefix == "test_"
-    assert settings.naming_case == "pascal"
-    assert settings.type_suffix == "_t"
-    assert settings.enum_member_uppercase is False
-    assert settings.extra_prefixes == {"enum": "e_", "struct": "s_"}
+    assert loaded.base_dir == tmp_path.resolve()
+    assert loaded.settings.output_dir == tmp_path / "gen/c"
+    assert loaded.settings.module_name == "pkt"
+    assert loaded.settings.parser_layout == "single"
+    assert loaded.settings.parser_filename == "{module}_{format}.c"
+    assert loaded.settings.newline == "crlf"
+    assert loaded.settings.header_guard == "pragma_once"
+    assert loaded.settings.include_style == "angle"
+    assert loaded.settings.runtime_header == "test_bfsl_runtime.h"
+    assert loaded.settings.emit_layout_constants is False
+    assert loaded.settings.prefix == "test_"
+    assert loaded.settings.naming_case == "pascal"
+    assert loaded.settings.type_suffix == "_t"
+    assert loaded.settings.enum_member_uppercase is False
+    assert loaded.settings.extra_prefixes == {"enum": "e_", "struct": "s_"}
 
 
 @pytest.mark.parametrize(
