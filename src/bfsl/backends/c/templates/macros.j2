@@ -7,6 +7,29 @@
  */
 {%- endmacro %}
 
+{% macro include_header(target, style="quoted") -%}
+{% if style == "angle" -%}
+#include <{{ target }}>
+{%- else -%}
+#include "{{ target }}"
+{%- endif %}
+{%- endmacro %}
+
+{% macro guard_open(macro_name, mode="include_guard") -%}
+{% if mode == "pragma_once" -%}
+#pragma once
+{%- else -%}
+#ifndef {{ macro_name }}
+#define {{ macro_name }}
+{%- endif %}
+{%- endmacro %}
+
+{% macro guard_close(macro_name, mode="include_guard") -%}
+{% if mode != "pragma_once" -%}
+#endif // {{ macro_name }}
+{%- endif %}
+{%- endmacro %}
+
 {% macro member_comment(mem) -%}
     /* {{ mem.kind }} {{ mem.name }}: {{ mem.ir_type_kind }}{% if mem.offset is not none %} @ {{ mem.offset }}{% endif %}{% if mem.size is not none %} ({{ mem.size }}B){% endif %} */
 {%- endmacro %}

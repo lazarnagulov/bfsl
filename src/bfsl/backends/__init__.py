@@ -8,8 +8,8 @@ from typing import Protocol
 
 from bfsl.analysis.layout import ModuleLayout
 from bfsl.analysis.semantics import Semantics
+from bfsl.config.settings import Settings
 from bfsl.ir.nodes import Module
-from bfsl.settings import Settings
 
 
 @dataclass(frozen=True)

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Any
 
-from bfsl.analysis.layout import ModuleLayout
-from bfsl.analysis.semantics import Semantics, Value
+from bfsl.analysis.semantics import Value
+from bfsl.backends import AnalysisContext
+from bfsl.backends.c.naming import NameFormatter
 from bfsl.backends.c.steps import (
     CheckExpectIntStep,
     ConditionGuardStep,
@@ -53,14 +53,6 @@ from .view_models import (
     UnionView,
 )
 
-
-@dataclass(frozen=True)
-class AnalysisContext:
-    module: Module
-    semantics: Semantics
-    layout: ModuleLayout
-
-
 _INT_KIND_TO_C: dict[IntKind, str] = {
     IntKind.U8: "uint8_t",
     IntKind.U16: "uint16_t",
@@ -70,6 +62,15 @@ _INT_KIND_TO_C: dict[IntKind, str] = {
     IntKind.I16: "int16_t",
     IntKind.I32: "int32_t",
     IntKind.I64: "int64_t",
+}
+
+_DECL_KIND_TAGS: dict[type[Decl], str] = {
+    EnumDecl: "enum",
+    BitfieldDecl: "bitfield",
+    UnionDecl: "union",
+    StructDecl: "struct",
+    FormatDecl: "format",
+    ConstDecl: "const",
 }
 
 
@@ -119,8 +120,45 @@ def _c_type_for_bits(bits: int) -> str:
     return "uint64_t"
 
 
+def _decl_kind_tag(target: Decl) -> str | None:
+    for decl_type, tag in _DECL_KIND_TAGS.items():
+        if isinstance(target, decl_type):
+            return tag
+    return None
+
+
+def _named_c_type(
+    module_name: str,
+    target: Decl,
+    formatter: NameFormatter,
+) -> str:
+    kind = _decl_kind_tag(target)
+    if kind is not None:
+        return formatter.type_name(kind, module_name, target.name)
+    return f"{formatter.prefix}{module_name.lower()}_{target.name.lower()}{formatter.type_suffix}"
+
+
+def _c_type_for_ref(
+    type_ref: TypeRef,
+    module_name: str,
+    formatter: NameFormatter,
+) -> str:
+    match type_ref:
+        case IntType(kind=kind):
+            return _INT_KIND_TO_C.get(kind, "uint8_t")
+        case BytesType() | ArrayType():
+            return "bfsl_vec"
+        case NamedType(target=target) if isinstance(target, Decl):
+            return _named_c_type(module_name, target, formatter)
+        case _:
+            return "uint8_t"
+
+
 def _field_c_type_and_suffix(
-    type_ref: TypeRef, module_name: str, analysis: AnalysisContext | None
+    type_ref: TypeRef,
+    module_name: str,
+    formatter: NameFormatter,
+    analysis: AnalysisContext | None,
 ) -> tuple[str, str | None]:
     if isinstance(type_ref, BytesType):
         raw_len = type_ref.length if type_ref.length is not None else getattr(type_ref, "size", None)
@@ -132,28 +170,14 @@ def _field_c_type_and_suffix(
     if isinstance(type_ref, ArrayType):
         const_count = _const_int(type_ref.count, analysis)
         if const_count is not None and const_count > 0:
-            elem_type, elem_suffix = _field_c_type_and_suffix(type_ref.element, module_name, analysis)
+            elem_type, elem_suffix = _field_c_type_and_suffix(
+                type_ref.element, module_name, formatter, analysis
+            )
             suffix = f"[{const_count}]{elem_suffix or ''}"
             return elem_type, suffix
         return "bfsl_vec", None
 
-    return _c_type_for_ref(type_ref, module_name), None
-
-
-def _named_c_type(module_name: str, target: Decl) -> str:
-    return f"bfsl_{module_name.lower()}_{target.name.lower()}"
-
-
-def _c_type_for_ref(type_ref: TypeRef, module_name: str) -> str:
-    match type_ref:
-        case IntType(kind=kind):
-            return _INT_KIND_TO_C.get(kind, "uint8_t")
-        case BytesType() | ArrayType():
-            return "bfsl_vec"
-        case NamedType(target=target) if isinstance(target, Decl):
-            return _named_c_type(module_name, target)
-        case _:
-            return "uint8_t"
+    return _c_type_for_ref(type_ref, module_name, formatter), None
 
 
 def _alternative_size(alt: UnionAlternative, analysis: AnalysisContext | None) -> int | None:
@@ -169,21 +193,34 @@ def _alternative_size(alt: UnionAlternative, analysis: AnalysisContext | None) -
 def _build_constant_view(
     decl: ConstDecl,
     upper_name: str,
+    formatter: NameFormatter,
     analysis: AnalysisContext | None = None,
 ) -> ConstantView:
     c_expr = _const_int_expr(decl, decl.value, analysis)
-    return ConstantView.from_decl(decl, upper_name, c_expr)
+    view = ConstantView.from_decl(decl, upper_name, c_expr)
+    return ConstantView(
+        name=view.name,
+        macro_name=formatter.const_macro_name(upper_name, decl.name),
+        c_expr=view.c_expr,
+        raw_kind=view.raw_kind,
+    )
 
 
 def _build_enum_view(
     decl: EnumDecl,
     module_name: str,
+    formatter: NameFormatter,
     analysis: AnalysisContext | None = None,
 ) -> EnumView:
-    c_type = _named_c_type(module_name, decl)
+    c_type = formatter.type_name("enum", module_name, decl.name)
     c_underlying = _INT_KIND_TO_C.get(decl.underlying, "uint8_t")
     members = [
-        EnumMemberView.from_member(member, c_type, _const_int_expr(member, member.value, analysis))
+        EnumMemberView.from_member(
+            member,
+            c_type,
+            _const_int_expr(member, member.value, analysis),
+            c_name=formatter.enum_member_name(c_type, member.name),
+        )
         for member in decl.members
     ]
     return EnumView.from_decl(decl, c_type, c_underlying, members)
@@ -192,9 +229,10 @@ def _build_enum_view(
 def _build_bitfield_view(
     decl: BitfieldDecl,
     module_name: str,
+    formatter: NameFormatter,
     analysis: AnalysisContext | None = None,
 ) -> BitfieldView:
-    c_type_name = _named_c_type(module_name, decl)
+    c_type_name = formatter.type_name("bitfield", module_name, decl.name)
     c_storage = _INT_KIND_TO_C.get(decl.storage, "uint8_t")
     bf_layout = analysis.layout.bitfields.get(decl) if analysis is not None else None
     byte_size = (
@@ -211,7 +249,7 @@ def _build_bitfield_view(
         bit_offset = member_layout.bit_offset if member_layout is not None else 0
         members.append(BitfieldMemberView.from_member(member, c_type, bit_offset, width_bits))
 
-    read_fn_name = f"bfsl_read_{module_name.lower()}_{decl.name.lower()}"
+    read_fn_name = formatter.read_fn_name("bitfield", module_name, decl.name)
     return BitfieldView.from_decl(decl, c_type_name, read_fn_name, c_storage, byte_size, members)
 
 
@@ -219,9 +257,10 @@ def _build_composite_view(
     decl: StructDecl | FormatDecl,
     module_name: str,
     kind: CompositeKind,
+    formatter: NameFormatter,
     analysis: AnalysisContext | None = None,
 ) -> CompositeView:
-    base = _named_c_type(module_name, decl)
+    base = formatter.type_name(kind.value, module_name, decl.name)
     comp_layout = analysis.layout.composites.get(decl) if analysis is not None else None
     byte_size = comp_layout.size if comp_layout is not None else None
     if byte_size is None and analysis is not None:
@@ -232,33 +271,48 @@ def _build_composite_view(
         match item:
             case Field():
                 fl = comp_layout.fields.get(item) if comp_layout is not None else None
-                c_type, array_suffix = _field_c_type_and_suffix(item.type, module_name, analysis)
+                c_type, array_suffix = _field_c_type_and_suffix(item.type, module_name, formatter, analysis)
                 members.append(MemberView.from_field(item, c_type, fl, array_suffix=array_suffix))
             case Padding():
                 pad_size = _const_int(item.size, analysis)
                 members.append(MemberView.from_padding(idx, pad_size))
 
-    return CompositeView.from_decl(decl, kind, base, byte_size, members, module_name)
+    read_fn_name = formatter.read_fn_name(kind.value, module_name, decl.name)
+    free_fn_name = formatter.free_fn_name(base)
+    parse_fn_name = formatter.parse_fn_name(decl.name) if kind == CompositeKind.FORMAT else None
+
+    return CompositeView.from_decl(
+        decl,
+        kind,
+        base,
+        byte_size,
+        members,
+        module_name,
+        read_fn_name=read_fn_name,
+        free_fn_name=free_fn_name,
+        parse_fn_name=parse_fn_name,
+    )
 
 
 def _build_union_view(
     decl: UnionDecl,
     module_name: str,
+    formatter: NameFormatter,
     analysis: AnalysisContext | None = None,
 ) -> UnionView:
-    base = _named_c_type(module_name, decl)
+    base = formatter.type_name("union", module_name, decl.name)
     byte_size = analysis.layout.type_sizes.get(decl) if analysis is not None else None
 
     alternatives = [
         UnionAlternativeView.from_alternative(
             alt,
             _alternative_size(alt, analysis),
-            _c_type_for_ref(alt.type, module_name),
+            _c_type_for_ref(alt.type, module_name, formatter),
         )
         for alt in decl.alternatives
     ]
 
-    read_fn_name = f"bfsl_read_{module_name.lower()}_{decl.name.lower()}"
+    read_fn_name = formatter.read_fn_name("union", module_name, decl.name)
     return UnionView.from_decl(decl, byte_size, base, read_fn_name, alternatives)
 
 
@@ -307,10 +361,12 @@ def build_parse_module_view(
     formats: Sequence[FormatDecl],
     module_name: str = "module",
     analysis: AnalysisContext | None = None,
+    formatter: NameFormatter | None = None,
 ) -> ParseModuleView:
+    fmt = formatter or NameFormatter()
     return ParseModuleView(
         name=module_name,
-        parse_functions=[build_parse_function_view(f, module_name, analysis) for f in formats],
+        parse_functions=[build_parse_function_view(f, module_name, analysis, fmt) for f in formats],
     )
 
 
@@ -318,9 +374,11 @@ def build_parse_function_view(
     decl: FormatDecl,
     module_name: str,
     analysis: AnalysisContext | None = None,
+    formatter: NameFormatter | None = None,
 ) -> ParseFunctionView:
-    struct_c_type = _named_c_type(module_name, decl)
-    fn_name = f"bfsl_parse_{decl.name.lower()}"
+    fmt = formatter or NameFormatter()
+    struct_c_type = fmt.type_name("format", module_name, decl.name)
+    fn_name = fmt.parse_fn_name(decl.name)
     steps: list[Step] = []
 
     for idx, member in enumerate(decl.members):
@@ -373,7 +431,9 @@ def build_module_view(
     module: Module,
     module_name: str = "module",
     analysis: AnalysisContext | None = None,
+    formatter: NameFormatter | None = None,
 ) -> ModuleView:
+    fmt = formatter or NameFormatter()
     upper_name = module_name.upper()
     constants: list[ConstantView] = []
     enums: list[EnumView] = []
@@ -385,16 +445,16 @@ def build_module_view(
     for decl in module.declarations:
         match decl:
             case ConstDecl():
-                constants.append(_build_constant_view(decl, upper_name, analysis))
+                constants.append(_build_constant_view(decl, upper_name, fmt, analysis))
             case EnumDecl():
-                enums.append(_build_enum_view(decl, module_name, analysis))
+                enums.append(_build_enum_view(decl, module_name, fmt, analysis))
             case BitfieldDecl():
-                bitfields.append(_build_bitfield_view(decl, module_name, analysis))
+                bitfields.append(_build_bitfield_view(decl, module_name, fmt, analysis))
             case StructDecl():
-                structs.append(_build_composite_view(decl, module_name, CompositeKind.STRUCT, analysis))
+                structs.append(_build_composite_view(decl, module_name, CompositeKind.STRUCT, fmt, analysis))
             case FormatDecl():
-                formats.append(_build_composite_view(decl, module_name, CompositeKind.FORMAT, analysis))
+                formats.append(_build_composite_view(decl, module_name, CompositeKind.FORMAT, fmt, analysis))
             case UnionDecl():
-                unions.append(_build_union_view(decl, module_name, analysis))
+                unions.append(_build_union_view(decl, module_name, fmt, analysis))
 
     return ModuleView.from_decls(module_name, constants, enums, bitfields, structs, formats, unions)

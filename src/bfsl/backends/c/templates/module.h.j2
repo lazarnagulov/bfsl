@@ -1,17 +1,14 @@
 {% import "macros.j2" as m %}
 {{ m.auto_generated_banner() }}
-#ifndef BFSL_{{ upper_name }}_H
-#define BFSL_{{ upper_name }}_H
+{% set guard_mode = settings.header_guard if settings is defined and settings else "include_guard" %}
+{% set inc_style = settings.include_style if settings is defined and settings else "quoted" %}
+{% set rt_header = settings.runtime_header if settings is defined and settings else "bfsl/runtime.h" %}
+{{ m.guard_open("BFSL_" ~ upper_name ~ "_H", guard_mode) }}
 
 #include <stddef.h>
 #include <stdint.h>
-#include <bfsl/reader.h>
-#include <bfsl/cursor.h>
-#include <bfsl/bitfield.h>
-#include <bfsl/diag.h>
-#include <bfsl/vec.h>
-
-#include "{{ name }}_consts.h"
+{{ m.include_header(rt_header, inc_style) }}
+{{ m.include_header(consts_header_name | default(name ~ "_consts.h"), inc_style) }}
 
 /* Forward declarations */
 {% for union in unions %}
@@ -30,4 +27,4 @@ typedef struct {{ comp.c_type_name }} {{ comp.c_type_name }};
 bfsl_status {{ fmt.parse_fn_name }}(bfsl_reader* reader, {{ fmt.c_type_name }}* out, bfsl_diag* diag);
 {% endfor %}
 
-#endif // BFSL_{{ upper_name }}_H
+{{ m.guard_close("BFSL_" ~ upper_name ~ "_H", guard_mode) }}

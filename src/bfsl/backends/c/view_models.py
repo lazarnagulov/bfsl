@@ -45,10 +45,16 @@ class ConstantView(View):
     raw_kind: str = ""
 
     @classmethod
-    def from_decl(cls, decl: ConstDecl, upper_name: str, c_expr: str | None) -> Self:
+    def from_decl(
+        cls,
+        decl: ConstDecl,
+        upper_name: str,
+        c_expr: str | None,
+        macro_name: str | None = None,
+    ) -> Self:
         return cls(
             name=decl.name,
-            macro_name=f"BFSL_{upper_name}_{decl.name.upper()}",
+            macro_name=macro_name if macro_name is not None else f"BFSL_{upper_name}_{decl.name.upper()}",
             c_expr=c_expr,
             raw_kind=type(decl.value).__name__,
         )
@@ -61,10 +67,16 @@ class EnumMemberView(View):
     value_expr: str | None = None
 
     @classmethod
-    def from_member(cls, member: EnumMember, c_type: str, value_expr: str | None) -> Self:
+    def from_member(
+        cls,
+        member: EnumMember,
+        c_type: str,
+        value_expr: str | None,
+        c_name: str | None = None,
+    ) -> Self:
         return cls(
             name=member.name,
-            c_name=f"{c_type.upper()}_{member.name.upper()}",
+            c_name=c_name if c_name is not None else f"{c_type.upper()}_{member.name.upper()}",
             value_expr=value_expr,
         )
 
@@ -233,14 +245,21 @@ class CompositeView(View):
         byte_size: int | None,
         members: list[MemberView],
         module_name: str,
+        read_fn_name: str | None = None,
+        free_fn_name: str | None = None,
+        parse_fn_name: str | None = None,
     ) -> Self:
         return cls(
             name=decl.name,
             c_type_name=base,
-            read_fn_name=f"bfsl_read_{module_name.lower()}_{decl.name.lower()}",
-            free_fn_name=f"{base}_free",
+            read_fn_name=read_fn_name or f"bfsl_read_{module_name.lower()}_{decl.name.lower()}",
+            free_fn_name=free_fn_name or f"{base}_free",
             kind=kind,
-            parse_fn_name=f"bfsl_parse_{decl.name.lower()}" if kind == CompositeKind.FORMAT else None,
+            parse_fn_name=(
+                parse_fn_name
+                if parse_fn_name is not None
+                else (f"bfsl_parse_{decl.name.lower()}" if kind == CompositeKind.FORMAT else None)
+            ),
             declared_endian=decl.endian.value if decl.endian is not None else None,
             byte_size=byte_size,
             members=members,
@@ -285,12 +304,13 @@ class UnionView(View):
         base: str,
         read_fn_name: str,
         alternatives: list[UnionAlternativeView],
+        free_fn_name: str | None = None,
     ) -> Self:
         return cls(
             name=decl.name,
             c_type_name=base,
             read_fn_name=read_fn_name,
-            free_fn_name=f"{base}_free",
+            free_fn_name=free_fn_name or f"{base}_free",
             byte_size=byte_size,
             alternatives=alternatives,
         )
