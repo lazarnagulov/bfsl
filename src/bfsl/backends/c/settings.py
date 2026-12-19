@@ -25,7 +25,7 @@ class CGeneratorSettings(Settings):
     emit_layout_constants: bool = True
 
     prefix: str = "bfsl_"
-    naming_case: NamingCase = "snake"
+    naming_case: NamingCase = "pascal"
     type_suffix: str = ""
     enum_member_uppercase: bool = True
     extra_prefixes: dict[str, str] = field(default_factory=dict)

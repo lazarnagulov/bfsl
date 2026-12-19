@@ -19,13 +19,6 @@ class AnalysisContext:
     layout: ModuleLayout
 
 
-@dataclass(frozen=True)
-class AnalysisContext:
-    module: Module
-    semantics: Semantics
-    layout: ModuleLayout
-
-
 class Backend(Protocol):
     target: str
     settings_cls: type[Settings]

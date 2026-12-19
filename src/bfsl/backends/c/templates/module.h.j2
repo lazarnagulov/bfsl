@@ -1,21 +1,14 @@
 {% import "macros.j2" as m %}
 {{ m.auto_generated_banner() }}
-{{ m.guard_open("BFSL_" ~ upper_name ~ "_H", settings.header_guard | default("include_guard")) }}
+{% set guard_mode = settings.header_guard if settings is defined and settings else "include_guard" %}
+{% set inc_style = settings.include_style if settings is defined and settings else "quoted" %}
+{% set rt_header = settings.runtime_header if settings is defined and settings else "bfsl/runtime.h" %}
+{{ m.guard_open("BFSL_" ~ upper_name ~ "_H", guard_mode) }}
 
 #include <stddef.h>
 #include <stdint.h>
-{{ m.include_header(settings.runtime_header | default("bfsl/runtime.h"), settings.include_style | default("quoted")) }}
-{{ m.include_header(consts_header_name | default(name ~ "_consts.h"), settings.include_style | default("quoted")) }}
-
-/* Forward declarations */
-{% for union in unions %}
-typedef union {{ union.c_type_name }} {{ union.c_type_name }};
-{% endfor %}
-{% for comp in structs + formats %}
-typedef struct {{ comp.c_type_name }} {{ comp.c_type_name }};
-{% endfor %}
-
-#include "{{ name }}_consts.h"
+{{ m.include_header(rt_header, inc_style) }}
+{{ m.include_header(consts_header_name | default(name ~ "_consts.h"), inc_style) }}
 
 /* Forward declarations */
 {% for union in unions %}
@@ -34,4 +27,4 @@ typedef struct {{ comp.c_type_name }} {{ comp.c_type_name }};
 bfsl_status {{ fmt.parse_fn_name }}(bfsl_reader* reader, {{ fmt.c_type_name }}* out, bfsl_diag* diag);
 {% endfor %}
 
-{{ m.guard_close("BFSL_" ~ upper_name ~ "_H", settings.header_guard | default("include_guard")) }}
+{{ m.guard_close("BFSL_" ~ upper_name ~ "_H", guard_mode) }}
