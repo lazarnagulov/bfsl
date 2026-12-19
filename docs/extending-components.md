@@ -38,7 +38,7 @@ Configuration follows the standard precedence order:
 from pathlib import Path
 from bfsl.config import load_settings
 
-settings, base_dir = load_settings(
+loaded = load_settings(
     ExampleBackendSettings,
     start_dir=Path(source_path).parent,
     config_path=explicit_config_path,
