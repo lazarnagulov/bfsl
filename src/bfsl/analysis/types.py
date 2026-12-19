@@ -345,7 +345,7 @@ class _Checker:
                 )
             return INT if op in _INTEGER_OPS else BOOL
         if op in _EQUALITY_OPS:
-            comparable = left == right and (left in (INT, BYTES) or isinstance(left, EnumType))
+            comparable = left == right and (left in (INT, BYTES, BOOL) or isinstance(left, EnumType))
             if not has_error and not comparable:
                 self.sema.error(
                     expr, "type-mismatch", f"cannot compare {left} with {right} using '{op.value}'"

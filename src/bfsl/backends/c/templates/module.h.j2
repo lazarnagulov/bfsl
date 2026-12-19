@@ -15,6 +15,16 @@ typedef union {{ union.c_type_name }} {{ union.c_type_name }};
 typedef struct {{ comp.c_type_name }} {{ comp.c_type_name }};
 {% endfor %}
 
+#include "{{ name }}_consts.h"
+
+/* Forward declarations */
+{% for union in unions %}
+typedef union {{ union.c_type_name }} {{ union.c_type_name }};
+{% endfor %}
+{% for comp in structs + formats %}
+typedef struct {{ comp.c_type_name }} {{ comp.c_type_name }};
+{% endfor %}
+
 {% include "enum.h.j2" %}
 {% include "bitfield.h.j2" %}
 {% include "union.h.j2" %}
