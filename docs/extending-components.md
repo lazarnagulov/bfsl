@@ -14,12 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
-from bfsl.config.settings import Settings
+from bfsl.config import Settings
 
 
 @dataclass(frozen=True)
 class ExampleBackendSettings(Settings):
-    section: ClassVar[tuple[str, ...]] = ("generators", "example")
+    section: ClassVar[tuple[str, ...]] = ("backends", "example")
 
     output_dir: Path | None = None
     emit_comments: bool = True
@@ -36,6 +36,7 @@ Configuration follows the standard precedence order:
 
 ```python
 from pathlib import Path
+
 from bfsl.config import load_settings
 
 loaded = load_settings(
