@@ -3,6 +3,12 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 
 
+class CyclicDependencyError(ValueError):
+    def __init__(self, cycle: list[str], message: str | None = None) -> None:
+        self.cycle = cycle
+        super().__init__(message or f"Cycle in by-value type dependencies: {cycle}")
+
+
 # Topological Sort using Kahn's Algorithm (BFS-based).
 # Chosen for its iterative approach and straightforward cycle detection.
 # Time Complexity: O(V + E)
@@ -43,6 +49,6 @@ def sort_by_value_dependencies[T](
 
     if len(result) != len(items):
         remaining = [k for k in by_key if k not in seen]
-        raise ValueError(f"Cycle in type dependencies: {remaining}")
+        raise CyclicDependencyError(remaining)
 
     return result

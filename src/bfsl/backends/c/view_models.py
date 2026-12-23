@@ -30,6 +30,12 @@ class CompositeKind(enum.StrEnum):
     FORMAT = "format"
 
 
+class TypeDefKind(enum.StrEnum):
+    UNION = "union"
+    STRUCT = "struct"
+    FORMAT = "format"
+
+
 class View:
     def template_context(self) -> dict[str, Any]:
         if not is_dataclass(self):
@@ -317,15 +323,50 @@ class UnionView(View):
 
 
 @_view
+class TypeDefView(View):
+    kind: TypeDefKind
+    view: UnionView | CompositeView
+
+
+@_view
 class ModuleView(View):
     name: str
     upper_name: str
     constants: list[ConstantView] = field(default_factory=list)
     enums: list[EnumView] = field(default_factory=list)
     bitfields: list[BitfieldView] = field(default_factory=list)
-    structs: list[CompositeView] = field(default_factory=list)
-    formats: list[CompositeView] = field(default_factory=list)
-    unions: list[UnionView] = field(default_factory=list)
+    type_defs: list[TypeDefView] = field(default_factory=list)
+
+    @property
+    def unions(self) -> list[UnionView]:
+        return [
+            td.view
+            for td in self.type_defs
+            if td.kind == TypeDefKind.UNION and isinstance(td.view, UnionView)
+        ]
+
+    @property
+    def structs(self) -> list[CompositeView]:
+        return [
+            td.view
+            for td in self.type_defs
+            if td.kind == TypeDefKind.STRUCT and isinstance(td.view, CompositeView)
+        ]
+
+    @property
+    def formats(self) -> list[CompositeView]:
+        return [
+            td.view
+            for td in self.type_defs
+            if td.kind == TypeDefKind.FORMAT and isinstance(td.view, CompositeView)
+        ]
+
+    def template_context(self) -> dict[str, Any]:
+        ctx = super().template_context()
+        ctx["unions"] = self.unions
+        ctx["structs"] = self.structs
+        ctx["formats"] = self.formats
+        return ctx
 
     @classmethod
     def from_decls(
@@ -334,9 +375,7 @@ class ModuleView(View):
         constants: list[ConstantView],
         enums: list[EnumView],
         bitfields: list[BitfieldView],
-        structs: list[CompositeView],
-        formats: list[CompositeView],
-        unions: list[UnionView],
+        type_defs: list[TypeDefView],
     ) -> Self:
         return cls(
             name=module_name,
@@ -344,9 +383,7 @@ class ModuleView(View):
             constants=constants,
             enums=enums,
             bitfields=bitfields,
-            structs=structs,
-            formats=formats,
-            unions=unions,
+            type_defs=type_defs,
         )
 
 

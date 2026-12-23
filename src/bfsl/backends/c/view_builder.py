@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from bfsl.analysis.order import CyclicDependencyError, sort_by_value_dependencies
 from bfsl.analysis.semantics import Value
 from bfsl.backends import AnalysisContext
 from bfsl.backends.c.naming import NameFormatter
@@ -49,6 +50,8 @@ from .view_models import (
     ModuleView,
     ParseFunctionView,
     ParseModuleView,
+    TypeDefKind,
+    TypeDefView,
     UnionAlternativeView,
     UnionView,
 )
@@ -188,6 +191,33 @@ def _alternative_size(alt: UnionAlternative, analysis: AnalysisContext | None) -
     if isinstance(alt.type, BytesType):
         return _const_int(alt.type.length, analysis)
     return None
+
+
+def _collect_named_value_deps(type_ref: TypeRef) -> list[Decl]:
+    match type_ref:
+        case NamedType(target=Decl() as target):
+            return [target]
+        case ArrayType(element=element):
+            return _collect_named_value_deps(element)
+        case _:
+            return []
+
+
+def _decl_value_deps(decl: Decl) -> list[Decl]:
+    match decl:
+        case UnionDecl(alternatives=alternatives):
+            deps: list[Decl] = []
+            for alt in alternatives:
+                deps.extend(_collect_named_value_deps(alt.type))
+            return deps
+        case StructDecl(members=members) | FormatDecl(members=members):
+            deps = []
+            for member in members:
+                if isinstance(member, Field):
+                    deps.extend(_collect_named_value_deps(member.type))
+            return deps
+        case _:
+            return []
 
 
 def _build_constant_view(
@@ -438,9 +468,7 @@ def build_module_view(
     constants: list[ConstantView] = []
     enums: list[EnumView] = []
     bitfields: list[BitfieldView] = []
-    structs: list[CompositeView] = []
-    formats: list[CompositeView] = []
-    unions: list[UnionView] = []
+    type_entries: list[tuple[Decl, TypeDefView]] = []
 
     for decl in module.declarations:
         match decl:
@@ -451,10 +479,27 @@ def build_module_view(
             case BitfieldDecl():
                 bitfields.append(_build_bitfield_view(decl, module_name, fmt, analysis))
             case StructDecl():
-                structs.append(_build_composite_view(decl, module_name, CompositeKind.STRUCT, fmt, analysis))
+                comp = _build_composite_view(decl, module_name, CompositeKind.STRUCT, fmt, analysis)
+                type_entries.append((decl, TypeDefView(kind=TypeDefKind.STRUCT, view=comp)))
             case FormatDecl():
-                formats.append(_build_composite_view(decl, module_name, CompositeKind.FORMAT, fmt, analysis))
+                comp = _build_composite_view(decl, module_name, CompositeKind.FORMAT, fmt, analysis)
+                type_entries.append((decl, TypeDefView(kind=TypeDefKind.FORMAT, view=comp)))
             case UnionDecl():
-                unions.append(_build_union_view(decl, module_name, fmt, analysis))
+                union = _build_union_view(decl, module_name, fmt, analysis)
+                type_entries.append((decl, TypeDefView(kind=TypeDefKind.UNION, view=union)))
 
-    return ModuleView.from_decls(module_name, constants, enums, bitfields, structs, formats, unions)
+    try:
+        sorted_entries = sort_by_value_dependencies(
+            type_entries,
+            key_fn=lambda entry: str(id(entry[0])),
+            value_deps_fn=lambda entry: [str(id(dep)) for dep in _decl_value_deps(entry[0])],
+        )
+        ordered_type_defs = [td for _, td in sorted_entries]
+    except CyclicDependencyError as exc:
+        names_by_key = {str(id(decl)): td.view.name for decl, td in type_entries}
+        names = ", ".join(names_by_key.get(key, key) for key in exc.cycle)
+        raise ValueError(
+            f"Cannot generate C header for module '{module_name}': cyclic dependency among {names}"
+        ) from exc
+
+    return ModuleView.from_decls(module_name, constants, enums, bitfields, ordered_type_defs)
