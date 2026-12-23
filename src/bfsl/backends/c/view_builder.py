@@ -193,28 +193,31 @@ def _alternative_size(alt: UnionAlternative, analysis: AnalysisContext | None) -
     return None
 
 
-def _collect_named_value_deps(type_ref: TypeRef) -> list[Decl]:
+def _collect_named_value_deps(type_ref: TypeRef, analysis: AnalysisContext | None) -> list[Decl]:
     match type_ref:
         case NamedType(target=Decl() as target):
             return [target]
-        case ArrayType(element=element):
-            return _collect_named_value_deps(element)
+        case ArrayType(element=element, count=count):
+            n = _const_int(count, analysis)
+            if n is not None and n > 0:
+                return _collect_named_value_deps(element, analysis)
+            return []
         case _:
             return []
 
 
-def _decl_value_deps(decl: Decl) -> list[Decl]:
+def _decl_value_deps(decl: Decl, analysis: AnalysisContext | None) -> list[Decl]:
     match decl:
         case UnionDecl(alternatives=alternatives):
             deps: list[Decl] = []
             for alt in alternatives:
-                deps.extend(_collect_named_value_deps(alt.type))
+                deps.extend(_collect_named_value_deps(alt.type, analysis))
             return deps
         case StructDecl(members=members) | FormatDecl(members=members):
             deps = []
             for member in members:
                 if isinstance(member, Field):
-                    deps.extend(_collect_named_value_deps(member.type))
+                    deps.extend(_collect_named_value_deps(member.type, analysis))
             return deps
         case _:
             return []
@@ -492,7 +495,7 @@ def build_module_view(
         sorted_entries = sort_by_value_dependencies(
             type_entries,
             key_fn=lambda entry: str(id(entry[0])),
-            value_deps_fn=lambda entry: [str(id(dep)) for dep in _decl_value_deps(entry[0])],
+            value_deps_fn=lambda entry: [str(id(dep)) for dep in _decl_value_deps(entry[0], analysis)],
         )
         ordered_type_defs = [td for _, td in sorted_entries]
     except CyclicDependencyError as exc:

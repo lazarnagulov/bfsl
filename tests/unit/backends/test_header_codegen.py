@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import Field
 from pathlib import Path
 
 import pytest
@@ -424,7 +423,6 @@ def test_module_header_topologically_orders_dependent_types(
     generator: CGenerator, default_settings: CGeneratorSettings, tmp_path: Path
 ):
     fmt = NameFormatter.from_settings(default_settings)
-    # Namerno obrnuto: Format -> Union -> Struct
     pkt = format_("Packet", field("hdr", "Header"), field("payload", "Payload"))
     payload = union("Payload", raw=bytes_(4), hdr="Header")
     hdr = struct("Header", field("ver", "u8"))
@@ -450,14 +448,12 @@ def test_module_header_topologically_orders_dependent_types(
 def test_module_header_cycle_by_value_raises_before_emitting(
     generator: CGenerator, default_settings: CGeneratorSettings, tmp_path: Path
 ):
-    a = struct("A")
-    b = struct("B")
-    a.members.append(field("b", "B"))
-    b.members.append(field("a", "A"))
-    for m_decl, target_decl in ((a, b), (b, a)):
-        for mem in m_decl.members:
-            if isinstance(mem, Field) and isinstance(mem.type, NamedType):
-                mem.type.target = target_decl
+    a_ref = NamedType(name="A")
+    b_ref = NamedType(name="B")
+    a = struct("A", field("b", b_ref))
+    b = struct("B", field("a", a_ref))
+    a_ref.target = b
+    b_ref.target = a
 
     m = module(a, b)
     with pytest.raises(ValueError):

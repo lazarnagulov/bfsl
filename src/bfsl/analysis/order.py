@@ -28,7 +28,7 @@ def sort_by_value_dependencies[T](
     for item in items:
         k = key_fn(item)
         for dep in value_deps_fn(item):
-            if dep in by_key and dep != k and k not in dependents[dep]:
+            if dep in by_key and k not in dependents[dep]:
                 dependents[dep].add(k)
                 in_degree[k] += 1
 
