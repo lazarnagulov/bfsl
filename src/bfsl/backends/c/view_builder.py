@@ -402,7 +402,6 @@ def _build_field_steps(
                     field_name=member.name,
                     c_target_expr=target,
                     cursor_helper=_cursor_helper_for(kind, eff_endian),
-                    c_temp_type="uint64_t",
                     c_field_type=c_field_type,
                     offset_expr=offset_expr,
                 )

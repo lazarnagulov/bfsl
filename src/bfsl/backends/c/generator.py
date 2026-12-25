@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -12,19 +14,33 @@ from bfsl.backends.c.settings import CGeneratorSettings
 from bfsl.ir.nodes import FormatDecl, Module
 
 from .view_builder import build_module_view, build_parse_module_view
-from .view_models import CompositeKind, MemberKind, View
+from .view_models import CompositeKind, MemberKind, ModuleView, View
 
 NewlineMode = Literal["lf", "crlf", "native"]
 
 
-def _resolve_newline(newline: NewlineMode | str) -> str | None:
+def _resolve_newline(newline: NewlineMode | str) -> str:
     if newline == "lf":
         return "\n"
     if newline == "crlf":
         return "\r\n"
     if newline == "native":
-        return None
+        return os.linesep
     return newline
+
+
+def _effective_newline(
+    newline: NewlineMode | str,
+    settings: CGeneratorSettings | None,
+) -> NewlineMode | str:
+    return settings.newline if settings is not None else newline
+
+
+def _effective_formatter(
+    formatter: NameFormatter | None,
+    settings: CGeneratorSettings | None,
+) -> NameFormatter | None:
+    return formatter or (NameFormatter.from_settings(settings) if settings is not None else None)
 
 
 class TemplateRenderer:
@@ -62,8 +78,7 @@ class TemplateRenderer:
         newline: NewlineMode | str = "lf",
     ) -> bool:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        resolved_newline = _resolve_newline(newline)
-        eol = "\n" if resolved_newline is None else str(resolved_newline)
+        eol = _resolve_newline(newline)
 
         normalized = content.replace("\r\n", "\n").replace("\r", "\n")
         target_text = normalized.replace("\n", eol)
@@ -87,9 +102,33 @@ class TemplateRenderer:
         return self.write_if_changed(output_path, content, newline=newline)
 
 
+@dataclass(frozen=True)
+class _CachedModuleView:
+    module: Module
+    module_name: str
+    analysis: AnalysisContext | None
+    formatter_source: NameFormatter | CGeneratorSettings | None
+    view: ModuleView
+
+    def matches(
+        self,
+        module: Module,
+        module_name: str,
+        analysis: AnalysisContext | None,
+        formatter_source: NameFormatter | CGeneratorSettings | None,
+    ) -> bool:
+        return (
+            self.module is module
+            and self.module_name == module_name
+            and self.analysis is analysis
+            and self.formatter_source is formatter_source
+        )
+
+
 class CGenerator:
     def __init__(self, renderer: TemplateRenderer) -> None:
         self.renderer = renderer
+        self._cached_module_view: _CachedModuleView | None = None
 
     @staticmethod
     def _formats(module: Module) -> list[FormatDecl]:
@@ -108,6 +147,49 @@ class CGenerator:
             extra["consts_header_name"] = consts_header_name
         return extra
 
+    def _module_view(
+        self,
+        module: Module,
+        module_name: str,
+        analysis: AnalysisContext | None,
+        formatter: NameFormatter | None,
+        settings: CGeneratorSettings | None,
+    ) -> ModuleView:
+        formatter_source = formatter or settings
+        cached = self._cached_module_view
+        if cached is not None and cached.matches(module, module_name, analysis, formatter_source):
+            return cached.view
+
+        view = build_module_view(
+            module,
+            module_name=module_name,
+            analysis=analysis,
+            formatter=_effective_formatter(formatter, settings),
+        )
+        self._cached_module_view = _CachedModuleView(module, module_name, analysis, formatter_source, view)
+        return view
+
+    def _generate_header(
+        self,
+        template_name: str,
+        module: Module,
+        output_path: Path,
+        module_name: str,
+        analysis: AnalysisContext | None,
+        newline: NewlineMode | str,
+        formatter: NameFormatter | None,
+        settings: CGeneratorSettings | None,
+        consts_header_name: str | None = None,
+    ) -> bool:
+        view = self._module_view(module, module_name, analysis, formatter, settings)
+        return self.renderer.generate(
+            template_name,
+            output_path,
+            view,
+            newline=_effective_newline(newline, settings),
+            **self._template_extra(settings, consts_header_name=consts_header_name),
+        )
+
     def generate_consts_header(
         self,
         module: Module,
@@ -118,15 +200,15 @@ class CGenerator:
         formatter: NameFormatter | None = None,
         settings: CGeneratorSettings | None = None,
     ) -> bool:
-        eff_newline = settings.newline if settings is not None else newline
-        eff_formatter = formatter or (NameFormatter.from_settings(settings) if settings is not None else None)
-        view = build_module_view(module, module_name=module_name, analysis=analysis, formatter=eff_formatter)
-        return self.renderer.generate(
+        return self._generate_header(
             "consts.h.j2",
+            module,
             output_path,
-            view,
-            newline=eff_newline,
-            **self._template_extra(settings),
+            module_name,
+            analysis,
+            newline,
+            formatter,
+            settings,
         )
 
     def generate_module_header(
@@ -140,16 +222,16 @@ class CGenerator:
         settings: CGeneratorSettings | None = None,
         consts_header_name: str | None = None,
     ) -> bool:
-        eff_newline = settings.newline if settings is not None else newline
-        eff_formatter = formatter or (NameFormatter.from_settings(settings) if settings is not None else None)
-        view = build_module_view(module, module_name=module_name, analysis=analysis, formatter=eff_formatter)
-        resolved_consts = consts_header_name or f"{module_name}_consts.h"
-        return self.renderer.generate(
+        return self._generate_header(
             "module.h.j2",
+            module,
             output_path,
-            view,
-            newline=eff_newline,
-            **self._template_extra(settings, consts_header_name=resolved_consts),
+            module_name,
+            analysis,
+            newline,
+            formatter,
+            settings,
+            consts_header_name=consts_header_name or f"{module_name}_consts.h",
         )
 
     def generate_module_parsers(
@@ -165,20 +247,20 @@ class CGenerator:
         formatter: NameFormatter | None = None,
         settings: CGeneratorSettings | None = None,
     ) -> bool:
-        eff_newline = settings.newline if settings is not None else newline
-        eff_layout = settings.parser_layout if settings is not None else layout
-        eff_pattern = settings.parser_filename if settings is not None else filename_pattern
-        eff_formatter = formatter or (NameFormatter.from_settings(settings) if settings is not None else None)
-
+        if settings is not None:
+            layout = settings.parser_layout
+            filename_pattern = settings.parser_filename
+        formatter = _effective_formatter(formatter, settings)
         formats = self._formats(module)
-        if eff_layout == "single":
+
+        if layout == "single":
             return self.generate_format_parsers(
                 formats,
                 output_dir / f"{module_name}_parse.c",
                 module_name=module_name,
                 analysis=analysis,
-                newline=eff_newline,
-                formatter=eff_formatter,
+                newline=newline,
+                formatter=formatter,
                 settings=settings,
             )
 
@@ -187,15 +269,15 @@ class CGenerator:
             resolved_name = (
                 filename(fmt)
                 if filename is not None
-                else eff_pattern.format(format=fmt.name, module=module_name)
+                else filename_pattern.format(format=fmt.name, module=module_name)
             )
             changed |= self.generate_format_parser(
                 fmt,
                 output_dir / resolved_name,
                 module_name=module_name,
                 analysis=analysis,
-                newline=eff_newline,
-                formatter=eff_formatter,
+                newline=newline,
+                formatter=formatter,
                 settings=settings,
             )
         return changed
@@ -210,16 +292,17 @@ class CGenerator:
         formatter: NameFormatter | None = None,
         settings: CGeneratorSettings | None = None,
     ) -> bool:
-        eff_newline = settings.newline if settings is not None else newline
-        eff_formatter = formatter or (NameFormatter.from_settings(settings) if settings is not None else None)
         view = build_parse_module_view(
-            formats, module_name=module_name, analysis=analysis, formatter=eff_formatter
+            formats,
+            module_name=module_name,
+            analysis=analysis,
+            formatter=_effective_formatter(formatter, settings),
         )
         return self.renderer.generate(
             "parse.c.j2",
             output_path,
             view,
-            newline=eff_newline,
+            newline=_effective_newline(newline, settings),
             **self._template_extra(settings),
         )
 

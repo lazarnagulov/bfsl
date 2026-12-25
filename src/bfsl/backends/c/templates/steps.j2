@@ -1,0 +1,239 @@
+{% import "macros.j2" as m %}
+
+{% macro read_int(step) %}
+{
+    st = {{ step.cursor_helper }}(&cursor, &({{ step.c_target_expr }}));
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read field"') | indent(4) }}
+}
+{%- endmacro %}
+
+{% macro read_bitfield(step) %}
+{
+    st = {{ step.read_fn_name }}(&cursor, &({{ step.c_target_expr }}));
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read bitfield"') | indent(4) }}
+}
+{%- endmacro %}
+
+{% macro read_composite(step) %}
+{
+    st = {{ step.read_fn_name }}(&cursor, &({{ step.c_target_expr }}));
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read composite"') | indent(4) }}
+}
+{%- endmacro %}
+
+{% macro check_expect_int(step) %}
+{
+    if ({{ step.actual_expr }} != ({{ step.expected_literal }})) {
+        bfsl_diag_set(diag, BFSL_ERR_EXPECT_MISMATCH, {{ step.offset_expr }}, "{{ step.field_name }}", "unexpected value");
+        return BFSL_ERR_EXPECT_MISMATCH;
+    }
+}
+{%- endmacro %}
+
+{% macro skip_padding(step) %}
+{% if step.length_expr is not none %}
+{
+    st = bfsl_cursor_skip(&cursor, {{ step.length_expr }});
+    {{ m.check_status("st", "cursor.pos", step.pad_name, '"failed to skip padding"') | indent(4) }}
+}
+{%- else %}
+{
+    /* Dynamic padding '{{ step.pad_name }}' ({{ step.raw_size_kind }}): skipped until expression evaluation */
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro condition_guard(step) %}
+{% if step.c_condition_expr is not none %}
+if ({{ step.c_condition_expr }}) {
+    {{ render_steps(step.body_steps) | indent(4) }}
+}
+{%- else %}
+{
+    /* Condition for '{{ step.field_name }}' ({{ step.raw_cond_kind }}): guarded block */
+    {{ render_steps(step.body_steps) | indent(4) }}
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro init_vec(step) %}
+{
+    bfsl_vec_init(&{{ step.vec_expr }}, {{ step.elem_size_expr }});
+{% if step.reserve_expr is not none %}
+    st = bfsl_vec_reserve(&{{ step.vec_expr }}, {{ step.reserve_expr }});
+    {{ m.check_status("st", "cursor.pos", step.field_name, '"failed to reserve vector capacity"') | indent(4) }}
+{%- endif %}
+}
+{%- endmacro %}
+
+{% macro read_bytes(step) %}
+{% if step.length_expr is not none %}
+{
+    uint64_t len = (uint64_t)({{ step.length_expr }});
+    st = bfsl_vec_reserve(&{{ step.vec_expr }}, (size_t)len);
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to reserve byte buffer"') | indent(4) }}
+    st = bfsl_cursor_read_bytes(&cursor, {{ step.vec_expr }}.items, len);
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read bytes"') | indent(4) }}
+    {{ step.vec_expr }}.count = (size_t)len;
+}
+{%- else %}
+{
+    /* Dynamic byte length for '{{ step.field_name }}' ({{ step.raw_length_kind }}): pending expression translation */
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro check_where(step) %}
+{% if step.c_cond_expr is not none %}
+{
+    if (!({{ step.c_cond_expr }})) {
+        bfsl_diag_set(diag, BFSL_ERR_WHERE_FAILED, {{ step.offset_expr }}, "{{ step.field_name }}", "where constraint failed");
+        return BFSL_ERR_WHERE_FAILED;
+    }
+}
+{%- else %}
+{
+    /* Where constraint for '{{ step.field_name }}' ({{ step.raw_cond_kind }}): pending expression translation */
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro read_array(step) %}
+{% if step.count_expr is not none %}
+{
+    size_t count = (size_t)({{ step.count_expr }});
+    if ({{ step.vec_expr }}.elem_size == 0) {
+        bfsl_vec_init(&{{ step.vec_expr }}, sizeof({{ step.elem_c_type }}));
+    }
+    st = bfsl_vec_reserve(&{{ step.vec_expr }}, count);
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to reserve array capacity"') | indent(4) }}
+    for (size_t i = 0; i < count; ++i) {
+        {{ step.elem_c_type }} {{ step.elem_var_expr }};
+        memset(&{{ step.elem_var_expr }}, 0, sizeof({{ step.elem_var_expr }}));
+{% if step.elem_steps %}
+        {{ render_steps(step.elem_steps) | indent(8) }}
+{% endif %}
+        if (!bfsl_vec_push(&{{ step.vec_expr }}, &{{ step.elem_var_expr }})) {
+            bfsl_diag_set(diag, BFSL_ERR_OUT_OF_MEMORY, cursor.pos, "{{ step.field_name }}", "failed to push array element");
+            return BFSL_ERR_OUT_OF_MEMORY;
+        }
+    }
+}
+{%- else %}
+{
+    /* Dynamic array count for '{{ step.field_name }}' ({{ step.raw_count_kind }}): pending expression translation */
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro switch_block(step) %}
+{% if step.c_selector_expr is not none %}
+{
+    {% set ns = namespace(first=true) %}
+    {% for c in step.cases %}
+    {% if c.c_case_expr is not none %}
+    {{ "if" if ns.first else "else if" }} (({{ step.c_selector_expr }}) == ({{ c.c_case_expr }})) {
+        {% set ns.first = false %}
+{% if c.steps %}
+        {{ render_steps(c.steps) | indent(8) }}
+{% endif %}
+    }
+    {%- endif %}
+    {% endfor %}
+    {% if step.default_steps %}
+    {{ "if (0) {}" if ns.first else "else" }} {
+        {{ render_steps(step.default_steps) | indent(8) }}
+    }
+    {%- endif %}
+}
+{%- else %}
+{
+    /* Switch for '{{ step.field_name }}' ({{ step.raw_selector_kind }}): pending selector translation */
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro checksum_block(step) %}
+{% if step.length_expr is not none and step.expected_expr is not none %}
+{
+    uint32_t actual_crc = 0;
+    st = bfsl_crc32_reader_range(reader, (uint64_t)({{ step.offset_expr }}), (uint64_t)({{ step.length_expr }}), &actual_crc);
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to compute checksum"') | indent(4) }}
+    if (actual_crc != (uint32_t)({{ step.expected_expr }})) {
+        bfsl_diag_set(diag, BFSL_ERR_CHECKSUM_MISMATCH, {{ step.offset_expr }}, "{{ step.field_name }}", "checksum mismatch");
+        return BFSL_ERR_CHECKSUM_MISMATCH;
+    }
+}
+{%- else %}
+{
+    /* Checksum for '{{ step.field_name }}' ({{ step.raw_spec_kind }}): pending range/expected expression */
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro check_validate(step) %}
+{% if step.c_cond_expr is not none %}
+{
+    if (!({{ step.c_cond_expr }})) {
+        bfsl_diag_set(diag, BFSL_ERR_VALIDATE_FAILED, {{ step.offset_expr }}, "{{ step.name }}", "validation failed");
+        return BFSL_ERR_VALIDATE_FAILED;
+    }
+}
+{%- else %}
+{
+    /* Validation '{{ step.name }}' ({{ step.raw_cond_kind }}): pending expression translation */
+}
+{%- endif %}
+{%- endmacro %}
+
+{% macro free_value(step) %}
+{
+    {{ step.free_fn_name }}(&({{ step.target_expr }}));
+}
+{%- endmacro %}
+
+{% macro cleanup_block(step) %}
+cleanup:
+    {{ step.free_fn_name }}(out);
+    return st;
+{%- endmacro %}
+
+{% macro render_step(step) %}
+{% if step.kind == "read_int" %}
+{{ read_int(step) }}
+{%- elif step.kind == "read_bitfield" %}
+{{ read_bitfield(step) }}
+{%- elif step.kind == "read_composite" %}
+{{ read_composite(step) }}
+{%- elif step.kind == "check_expect_int" %}
+{{ check_expect_int(step) }}
+{%- elif step.kind == "skip_padding" %}
+{{ skip_padding(step) }}
+{%- elif step.kind == "condition_guard" %}
+{{ condition_guard(step) }}
+{%- elif step.kind == "init_vec" %}
+{{ init_vec(step) }}
+{%- elif step.kind == "read_bytes" %}
+{{ read_bytes(step) }}
+{%- elif step.kind == "check_where" %}
+{{ check_where(step) }}
+{%- elif step.kind == "read_array" %}
+{{ read_array(step) }}
+{%- elif step.kind == "switch" %}
+{{ switch_block(step) }}
+{%- elif step.kind == "checksum" %}
+{{ checksum_block(step) }}
+{%- elif step.kind == "check_validate" %}
+{{ check_validate(step) }}
+{%- elif step.kind == "free_value" %}
+{{ free_value(step) }}
+{%- elif step.kind == "cleanup" %}
+{{ cleanup_block(step) }}
+{%- endif %}
+{%- endmacro %}
+
+{% macro render_steps(steps) %}
+{% for step in steps %}
+{{ render_step(step) }}{{ "\n\n" if not loop.last else "" }}
+{%- endfor %}
+{%- endmacro %}

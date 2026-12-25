@@ -18,6 +18,8 @@ class StepKind(enum.StrEnum):
     SWITCH = "switch"
     CHECKSUM = "checksum"
     CHECK_VALIDATE = "check_validate"
+    FREE_VALUE = "free_value"
+    READ_COMPOSITE = "read_composite"
 
 
 @_step

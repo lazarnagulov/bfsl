@@ -1,6 +1,10 @@
 {% import "macros.j2" as m %}
+{% import "steps.j2" as s %}
+{% set inc_style = settings.include_style if settings is defined and settings else "quoted" %}
+{% set rt_header = settings.runtime_header if settings is defined and settings else "bfsl/runtime.h" %}
 {{ m.auto_generated_banner() }}
-#include "{{ name }}.h"
+{{ m.include_header(rt_header, inc_style) }}
+{{ m.include_header(name ~ ".h", "quoted") }}
 #include <string.h>
 
 {% for pf in parse_functions %}
@@ -13,7 +17,7 @@ bfsl_status {{ pf.fn_name }}(bfsl_reader* reader, {{ pf.struct_c_type }}* out, b
     bfsl_status st = bfsl_cursor_init(&cursor, reader);
     {{ m.check_status("st", "0", "", '"failed to initialize cursor"') | indent(4) }}
 {% if pf.steps %}
-    {{ m.render_steps(pf.steps) | indent(4) }}
+    {{ s.render_steps(pf.steps) | indent(4) }}
 {% endif %}
 
     return BFSL_OK;
