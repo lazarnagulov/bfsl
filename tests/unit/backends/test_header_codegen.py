@@ -29,6 +29,7 @@ from bfsl.backends.c.generator import CGenerator, TemplateRenderer
 from bfsl.backends.c.naming import NameFormatter
 from bfsl.backends.c.settings import CGeneratorSettings
 from bfsl.backends.c.view_builder import AnalysisContext
+from bfsl.ir.nodes import NamedType
 
 
 @pytest.fixture
@@ -341,9 +342,10 @@ def test_custom_settings_guard_include_and_naming(generator: CGenerator, tmp_pat
     assert "#ifndef BFSL_PKT_CONSTS_H" not in consts_h
     assert "#include <dfir_runtime.h>" in mod_h
     assert "#include <pkt_consts.h>" in mod_h
-    assert f"typedef struct {fmt.type_name('struct', 'pkt', 'Hdr')}" in mod_h
 
+    hdr_type = fmt.type_name("struct", "pkt", "Hdr")
     mode_type = fmt.type_name("enum", "pkt", "Mode")
+    assert f"typedef struct {hdr_type}" in mod_h
     assert f"{fmt.enum_member_name(mode_type, 'FAST')} = 1," in mod_h
 
 
@@ -415,3 +417,51 @@ def test_parser_layout_single_and_per_format_with_filename_pattern(generator: CG
     )
     assert (per_dir / "net_Ping.c").exists()
     assert (per_dir / "net_Pong.c").exists()
+
+
+def test_module_header_topologically_orders_dependent_types(
+    generator: CGenerator, default_settings: CGeneratorSettings, tmp_path: Path
+):
+    fmt = NameFormatter.from_settings(default_settings)
+    pkt = format_("Packet", field("hdr", "Header"), field("payload", "Payload"))
+    payload = union("Payload", raw=bytes_(4), hdr="Header")
+    hdr = struct("Header", field("ver", "u8"))
+
+    _, mod_h = gen_headers(
+        generator,
+        module(pkt, payload, hdr),
+        module_name="net",
+        settings=default_settings,
+        tmp_path=tmp_path,
+    )
+
+    hdr_def = f"typedef struct {fmt.type_name('struct', 'net', 'Header')} {{"
+    payload_def = f"typedef union {fmt.type_name('union', 'net', 'Payload')} {{"
+    pkt_def = f"typedef struct {fmt.type_name('format', 'net', 'Packet')} {{"
+
+    assert hdr_def in mod_h
+    assert payload_def in mod_h
+    assert pkt_def in mod_h
+    assert mod_h.index(hdr_def) < mod_h.index(payload_def) < mod_h.index(pkt_def)
+
+
+def test_module_header_cycle_by_value_raises_before_emitting(
+    generator: CGenerator, default_settings: CGeneratorSettings, tmp_path: Path
+):
+    a_ref = NamedType(name="A")
+    b_ref = NamedType(name="B")
+    a = struct("A", field("b", b_ref))
+    b = struct("B", field("a", a_ref))
+    a_ref.target = b
+    b_ref.target = a
+
+    m = module(a, b)
+    with pytest.raises(ValueError):
+        gen_headers(
+            generator,
+            m,
+            module_name="cyc",
+            with_analysis=False,
+            settings=default_settings,
+            tmp_path=tmp_path,
+        )

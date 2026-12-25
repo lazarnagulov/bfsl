@@ -20,8 +20,16 @@ typedef struct {{ comp.c_type_name }} {{ comp.c_type_name }};
 
 {% include "enum.h.j2" %}
 {% include "bitfield.h.j2" %}
+
+{% for item in type_defs %}
+{% if item.kind.value == "union" %}
+{% set union = item.view %}
 {% include "union.h.j2" %}
+{% else %}
+{% set comp = item.view %}
 {% include "composite.h.j2" %}
+{% endif %}
+{% endfor %}
 
 {% for fmt in formats %}
 bfsl_status {{ fmt.parse_fn_name }}(bfsl_reader* reader, {{ fmt.c_type_name }}* out, bfsl_diag* diag);
