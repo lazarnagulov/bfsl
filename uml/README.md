@@ -6,7 +6,8 @@ The XMI adapter (`src/bfsl/frontends/uml`, #9) translates models that use this p
 
 ## Using the profile
 
-In a new MagicDraw project: **File → Use Module…** → select `BFSLProfile.mdzip`. Then apply the
+In a new MagicDraw project: **File → Use Module…** → select `BFSLProfile.mdzip` and its shared `BFSL`
+package (the package is shared through **Modules → Share Packages**, so other projects can use it). Then apply the
 stereotypes to classes, attributes, enumerations and constraints and fill in their tags in the
 element's Specification window (Tags section).
 
@@ -33,7 +34,7 @@ element's Specification window (Tags section).
 | `BFSLEnum` | Enumeration | `underlying: IntKind`, `open: Boolean = false` | `EnumDecl` |
 | `BFSLEnumValue` | EnumerationLiteral | `value` | `EnumMember.value` |
 | `BFSLField` | Property | see below | `Field` |
-| `BFSLPadding` | Property | `size` | `Padding` |
+| `BFSLPadding` | Property | `size`, `condition [0..1]` (present only if true; text: `pad` inside an `if` block) | `Padding` (`size`, `condition`) |
 | `BFSLChecksum` | Property | `algorithm: ChecksumAlgorithm`, `covers: Property [1..*]`, `endian [0..1]` | `Field.checksum` (`Checksum`) |
 | `BFSLConst` | Property | `value` | `ConstDecl` |
 | `BFSLValidation` | Constraint | body of the constraint's specification | `CompositeDecl.validations` |

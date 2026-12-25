@@ -30,6 +30,12 @@ class CompositeKind(enum.StrEnum):
     FORMAT = "format"
 
 
+class TypeDefKind(enum.StrEnum):
+    UNION = "union"
+    STRUCT = "struct"
+    FORMAT = "format"
+
+
 class View:
     def template_context(self) -> dict[str, Any]:
         if not is_dataclass(self):
@@ -45,10 +51,16 @@ class ConstantView(View):
     raw_kind: str = ""
 
     @classmethod
-    def from_decl(cls, decl: ConstDecl, upper_name: str, c_expr: str | None) -> Self:
+    def from_decl(
+        cls,
+        decl: ConstDecl,
+        upper_name: str,
+        c_expr: str | None,
+        macro_name: str | None = None,
+    ) -> Self:
         return cls(
             name=decl.name,
-            macro_name=f"BFSL_{upper_name}_{decl.name.upper()}",
+            macro_name=macro_name if macro_name is not None else f"BFSL_{upper_name}_{decl.name.upper()}",
             c_expr=c_expr,
             raw_kind=type(decl.value).__name__,
         )
@@ -61,10 +73,16 @@ class EnumMemberView(View):
     value_expr: str | None = None
 
     @classmethod
-    def from_member(cls, member: EnumMember, c_type: str, value_expr: str | None) -> Self:
+    def from_member(
+        cls,
+        member: EnumMember,
+        c_type: str,
+        value_expr: str | None,
+        c_name: str | None = None,
+    ) -> Self:
         return cls(
             name=member.name,
-            c_name=f"{c_type.upper()}_{member.name.upper()}",
+            c_name=c_name if c_name is not None else f"{c_type.upper()}_{member.name.upper()}",
             value_expr=value_expr,
         )
 
@@ -93,17 +111,25 @@ class BitfieldMemberView(View):
     name: str
     c_field_name: str
     width_kind: str
+    bit_offset: int
     c_type: str = "uint64_t"
     width_bits: int | None = None
     has_expect: bool = False
     has_where: bool = False
 
     @classmethod
-    def from_member(cls, member: BitfieldMember, c_type: str, width_bits: int | None) -> Self:
+    def from_member(
+        cls,
+        member: BitfieldMember,
+        c_type: str,
+        bit_offset: int,
+        width_bits: int | None,
+    ) -> Self:
         return cls(
             name=member.name,
             c_field_name=member.name,
             width_kind=type(member.width).__name__,
+            bit_offset=bit_offset,
             c_type=c_type,
             width_bits=width_bits,
             has_expect=member.expect is not None,
@@ -115,6 +141,7 @@ class BitfieldMemberView(View):
 class BitfieldView(View):
     name: str
     c_type_name: str
+    read_fn_name: str
     c_storage_type: str
     bit_order: str
     byte_size: int | None = None
@@ -125,6 +152,7 @@ class BitfieldView(View):
         cls,
         decl: BitfieldDecl,
         c_type_name: str,
+        read_fn_name: str,
         c_storage: str,
         byte_size: int | None,
         members: list[BitfieldMemberView],
@@ -132,6 +160,7 @@ class BitfieldView(View):
         return cls(
             name=decl.name,
             c_type_name=c_type_name,
+            read_fn_name=read_fn_name,
             c_storage_type=c_storage,
             bit_order=decl.bit_order.value,
             byte_size=byte_size,
@@ -146,6 +175,7 @@ class MemberView(View):
     kind: MemberKind
     ir_type_kind: str
     c_type: str = "uint8_t"
+    array_suffix: str | None = None
     offset: int | None = None
     size: int | None = None
     declared_endian: str | None = None
@@ -168,13 +198,20 @@ class MemberView(View):
         )
 
     @classmethod
-    def from_field(cls, field: Field, c_type: str, layout: FieldLayout | None) -> Self:
+    def from_field(
+        cls,
+        field: Field,
+        c_type: str,
+        layout: FieldLayout | None,
+        array_suffix: str | None = None,
+    ) -> Self:
         return cls(
             name=field.name,
             c_name=field.name,
             kind=MemberKind.FIELD,
             ir_type_kind=type(field.type).__name__,
             c_type=c_type,
+            array_suffix=array_suffix,
             offset=layout.offset if layout is not None else None,
             size=layout.size if layout is not None else None,
             declared_endian=field.endian.value if field.endian is not None else None,
@@ -214,14 +251,21 @@ class CompositeView(View):
         byte_size: int | None,
         members: list[MemberView],
         module_name: str,
+        read_fn_name: str | None = None,
+        free_fn_name: str | None = None,
+        parse_fn_name: str | None = None,
     ) -> Self:
         return cls(
             name=decl.name,
             c_type_name=base,
-            read_fn_name=f"bfsl_read_{module_name.lower()}_{decl.name.lower()}",
-            free_fn_name=f"{base}_free",
+            read_fn_name=read_fn_name or f"bfsl_read_{module_name.lower()}_{decl.name.lower()}",
+            free_fn_name=free_fn_name or f"{base}_free",
             kind=kind,
-            parse_fn_name=f"bfsl_parse_{decl.name.lower()}" if kind == CompositeKind.FORMAT else None,
+            parse_fn_name=(
+                parse_fn_name
+                if parse_fn_name is not None
+                else (f"bfsl_parse_{decl.name.lower()}" if kind == CompositeKind.FORMAT else None)
+            ),
             declared_endian=decl.endian.value if decl.endian is not None else None,
             byte_size=byte_size,
             members=members,
@@ -266,15 +310,22 @@ class UnionView(View):
         base: str,
         read_fn_name: str,
         alternatives: list[UnionAlternativeView],
+        free_fn_name: str | None = None,
     ) -> Self:
         return cls(
             name=decl.name,
             c_type_name=base,
             read_fn_name=read_fn_name,
-            free_fn_name=f"{base}_free",
+            free_fn_name=free_fn_name or f"{base}_free",
             byte_size=byte_size,
             alternatives=alternatives,
         )
+
+
+@_view
+class TypeDefView(View):
+    kind: TypeDefKind
+    view: UnionView | CompositeView
 
 
 @_view
@@ -284,9 +335,38 @@ class ModuleView(View):
     constants: list[ConstantView] = field(default_factory=list)
     enums: list[EnumView] = field(default_factory=list)
     bitfields: list[BitfieldView] = field(default_factory=list)
-    structs: list[CompositeView] = field(default_factory=list)
-    formats: list[CompositeView] = field(default_factory=list)
-    unions: list[UnionView] = field(default_factory=list)
+    type_defs: list[TypeDefView] = field(default_factory=list)
+
+    @property
+    def unions(self) -> list[UnionView]:
+        return [
+            td.view
+            for td in self.type_defs
+            if td.kind == TypeDefKind.UNION and isinstance(td.view, UnionView)
+        ]
+
+    @property
+    def structs(self) -> list[CompositeView]:
+        return [
+            td.view
+            for td in self.type_defs
+            if td.kind == TypeDefKind.STRUCT and isinstance(td.view, CompositeView)
+        ]
+
+    @property
+    def formats(self) -> list[CompositeView]:
+        return [
+            td.view
+            for td in self.type_defs
+            if td.kind == TypeDefKind.FORMAT and isinstance(td.view, CompositeView)
+        ]
+
+    def template_context(self) -> dict[str, Any]:
+        ctx = super().template_context()
+        ctx["unions"] = self.unions
+        ctx["structs"] = self.structs
+        ctx["formats"] = self.formats
+        return ctx
 
     @classmethod
     def from_decls(
@@ -295,9 +375,7 @@ class ModuleView(View):
         constants: list[ConstantView],
         enums: list[EnumView],
         bitfields: list[BitfieldView],
-        structs: list[CompositeView],
-        formats: list[CompositeView],
-        unions: list[UnionView],
+        type_defs: list[TypeDefView],
     ) -> Self:
         return cls(
             name=module_name,
@@ -305,9 +383,7 @@ class ModuleView(View):
             constants=constants,
             enums=enums,
             bitfields=bitfields,
-            structs=structs,
-            formats=formats,
-            unions=unions,
+            type_defs=type_defs,
         )
 
 

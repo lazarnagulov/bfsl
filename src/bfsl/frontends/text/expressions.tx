@@ -59,7 +59,12 @@ Primary:
     | Builtin
     | SelfRef
     | Name
-    | '(' Expression ')'
+    | Parenthesized
+;
+
+// a rule of its own so that the parentheses are part of the expression's position
+Parenthesized:
+    '(' expression=Expression ')'
 ;
 
 // built-in functions are not reserved words: they are recognized by the '(' after the name.

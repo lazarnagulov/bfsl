@@ -19,7 +19,8 @@ htmlcov/
 *.so
 *.dll
 
-# VS Code extension
+# VS Code
+.vscode/
 editors/vscode/node_modules/
 editors/vscode/out/
 *.vsix
