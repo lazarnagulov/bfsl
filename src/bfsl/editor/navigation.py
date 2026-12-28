@@ -1,7 +1,7 @@
 """Go to definition and find references."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from bfsl import ir
 from bfsl.analysis import analyze
@@ -17,16 +17,19 @@ class Occurrence:
     declaration: ir.SourceLocation
 
 
-def find_definition(text: str, line: int, column: int) -> ir.SourceLocation | None:
-    """The declaration of the name at a position. Lines and columns start at 1, as in the IR."""
-    return _declaration_at(_occurrences(text), line, column)
+def find_definition(text: str, valid_text: str, line: int, column: int) -> ir.SourceLocation | None:
+    """The declaration of the name at a position. Lines and columns start at 1, as in the IR.
+
+    Names are found in ``valid_text``, the last version of ``text`` without errors.
+    """
+    return _declaration_at(_current_occurrences(text, valid_text), line, column)
 
 
 def find_references(
-    text: str, line: int, column: int, include_declaration: bool = True
+    text: str, valid_text: str, line: int, column: int, include_declaration: bool = True
 ) -> list[ir.SourceLocation]:
     """All places that refer to the same declaration as the name at a position."""
-    occurrences = _occurrences(text)
+    occurrences = _current_occurrences(text, valid_text)
     declaration = _declaration_at(occurrences, line, column)
     found = [
         occurrence.loc
@@ -44,6 +47,37 @@ def _declaration_at(occurrences: list[Occurrence], line: int, column: int) -> ir
         if loc.line == line and loc.column <= column <= loc.end_column:
             return occurrence.declaration
     return None
+
+
+def _current_occurrences(text: str, valid_text: str) -> list[Occurrence]:
+    """The names of ``valid_text`` at their positions in ``text``, without the ones on edited lines."""
+    moved = _unchanged_lines(valid_text.split("\n"), text.split("\n"))
+    return [
+        Occurrence(_move(occurrence.loc, moved), _move(occurrence.declaration, moved))
+        for occurrence in _occurrences(valid_text)
+        if occurrence.loc.line in moved and occurrence.declaration.line in moved
+    ]
+
+
+def _unchanged_lines(old: list[str], new: list[str]) -> dict[int, int]:
+    """The old and new numbers of the lines above and below the edited part."""
+    shortest = min(len(old), len(new))
+    above = 0
+    while above < shortest and old[above] == new[above]:
+        above += 1
+    below = 0
+    while below < shortest - above and old[-1 - below] == new[-1 - below]:
+        below += 1
+
+    shift = len(new) - len(old)
+    lines = {number: number for number in range(1, above + 1)}
+    lines |= {number: number + shift for number in range(len(old) - below + 1, len(old) + 1)}
+    return lines
+
+
+def _move(loc: ir.SourceLocation, moved: dict[int, int]) -> ir.SourceLocation:
+    assert loc.line is not None  # a name is always on one line
+    return replace(loc, line=moved[loc.line], end_line=moved[loc.line])
 
 
 def _occurrences(text: str) -> list[Occurrence]:

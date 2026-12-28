@@ -49,7 +49,9 @@ def document_symbol(params: lsp.DocumentSymbolParams) -> list[lsp.DocumentSymbol
 @server.feature(lsp.TEXT_DOCUMENT_DEFINITION)
 def definition(params: lsp.DefinitionParams) -> lsp.Location | None:
     document = server.workspace.get_text_document(params.text_document.uri)
-    loc = find_definition(_valid_text(document), *_line_and_column(document, params.position))
+    loc = find_definition(
+        document.source, _valid_text(document), *_line_and_column(document, params.position)
+    )
     return lsp.Location(document.uri, _range(document, loc)) if loc else None
 
 
@@ -58,7 +60,9 @@ def definition(params: lsp.DefinitionParams) -> lsp.Location | None:
 def references(params: lsp.ReferenceParams) -> list[lsp.Location]:
     document = server.workspace.get_text_document(params.text_document.uri)
     line, column = _line_and_column(document, params.position)
-    locs = find_references(_valid_text(document), line, column, params.context.include_declaration)
+    locs = find_references(
+        document.source, _valid_text(document), line, column, params.context.include_declaration
+    )
     return [lsp.Location(document.uri, _range(document, loc)) for loc in locs]
 
 

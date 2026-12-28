@@ -33,7 +33,7 @@ To try the extension without installing it, run `npm install`, then `code --exte
 
 ## Limitations
 
-- While a document has errors, the outline and navigation use its last valid version, so positions can be shifted.
+- While a document has errors, navigation does not work on the edited lines, and positions in the outline can be shifted.
 - Completion offers nothing below a syntax error, and in expressions it can offer names that do not fit.
 - Only the first error in a file is shown. `bfsl check` errors are not shown.
 - Operators such as `=>` and `<=`, identifiers, hexadecimal literals and `$value` are not highlighted.
