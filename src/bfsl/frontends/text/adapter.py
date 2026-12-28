@@ -256,7 +256,8 @@ class _Translator:
             case "MemberAccess":
                 node = self.expr(obj.operand)
                 for member in obj.members:
-                    node = self.located(MemberAccess(operand=node, member=member), obj)
+                    node = MemberAccess(operand=node, member=member.name)
+                    node.loc = self.location(obj._tx_position, member._tx_position_end)
                 return node
             case "Call":
                 node = Call(function=obj.function, args=[self.expr(arg) for arg in obj.arguments])

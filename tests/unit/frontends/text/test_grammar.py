@@ -137,8 +137,10 @@ def test_member_access(expression: Parse) -> None:
     comparison = expression("$last.kind == OptionKind.END")
     left, right = comparison.left, comparison.right
 
-    assert (rule(left), left.operand.value, left.members) == ("MemberAccess", "$last", ["kind"])
-    assert (right.operand.name, right.members) == ("OptionKind", ["END"])
+    assert (rule(left), left.operand.value) == ("MemberAccess", "$last")
+    assert [member.name for member in left.members] == ["kind"]
+    assert right.operand.name == "OptionKind"
+    assert [member.name for member in right.members] == ["END"]
 
 
 def test_multiplication_binds_tighter_than_addition(expression: Parse) -> None:

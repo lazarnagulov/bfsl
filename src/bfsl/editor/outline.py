@@ -33,9 +33,15 @@ def find_symbols(text: str) -> list[Symbol]:
 
 
 def _symbols_in(node: ir.Node) -> list[Symbol]:
-    """The parts of ``node`` that declare a name. A ``Ref`` has a name too, but only refers to it."""
+    """The parts of ``node`` that declare a name."""
     return [
         Symbol(name, _KINDS.get(type(child), SymbolKind.Field), child.loc, _symbols_in(child))
         for child in ir.children(node)
-        if isinstance(name := getattr(child, "name", None), str) and not isinstance(child, ir.Ref)
+        if (name := declared_name(child)) is not None
     ]
+
+
+def declared_name(node: ir.Node) -> str | None:
+    """The name that ``node`` declares. A ``Ref`` has a name too, but only refers to it."""
+    name = getattr(node, "name", None)
+    return name if isinstance(name, str) and not isinstance(node, ir.Ref) else None

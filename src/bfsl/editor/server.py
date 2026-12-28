@@ -6,6 +6,7 @@ from pygls.workspace import TextDocument
 
 from bfsl import __version__
 from bfsl.editor.folding import find_folds
+from bfsl.editor.navigation import find_definition, find_references
 from bfsl.editor.outline import Symbol, find_symbols
 from bfsl.ir import SourceLocation
 
@@ -36,6 +37,21 @@ def document_symbol(params: lsp.DocumentSymbolParams) -> list[lsp.DocumentSymbol
     return [_document_symbol(document, symbol) for symbol in find_symbols(document.source)]
 
 
+@server.feature(lsp.TEXT_DOCUMENT_DEFINITION)
+def definition(params: lsp.DefinitionParams) -> lsp.Location | None:
+    document = server.workspace.get_text_document(params.text_document.uri)
+    loc = find_definition(document.source, *_line_and_column(document, params.position))
+    return lsp.Location(document.uri, _range(document, loc)) if loc else None
+
+
+@server.feature(lsp.TEXT_DOCUMENT_REFERENCES)
+def references(params: lsp.ReferenceParams) -> list[lsp.Location]:
+    document = server.workspace.get_text_document(params.text_document.uri)
+    line, column = _line_and_column(document, params.position)
+    locs = find_references(document.source, line, column, params.context.include_declaration)
+    return [lsp.Location(document.uri, _range(document, loc)) for loc in locs]
+
+
 def _document_symbol(document: TextDocument, symbol: Symbol) -> lsp.DocumentSymbol:
     location = _range(document, symbol.loc)
     return lsp.DocumentSymbol(
@@ -45,6 +61,12 @@ def _document_symbol(document: TextDocument, symbol: Symbol) -> lsp.DocumentSymb
         selection_range=location,
         children=[_document_symbol(document, child) for child in symbol.children],
     )
+
+
+def _line_and_column(document: TextDocument, position: lsp.Position) -> tuple[int, int]:
+    """The opposite of ``_range``, for one position."""
+    position = document.position_codec.position_from_client_units(document.lines, position)
+    return position.line + 1, position.character + 1
 
 
 def _range(document: TextDocument, loc: SourceLocation | None) -> lsp.Range:

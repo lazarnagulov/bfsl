@@ -71,3 +71,31 @@ def test_outline() -> None:
     column = text.index("struct") + 1
     assert struct.range == lsp.Range(lsp.Position(0, column), lsp.Position(2, 1))
     assert struct.children[0].range == lsp.Range(lsp.Position(1, 4), lsp.Position(1, 10))
+
+
+def test_definition() -> None:
+    text = 'struct A {\n    x: u8;\n}\nconst C: bytes[1] = ascii("😀"); struct B { a: A; }\n'
+    use = lsp.Position(3, text.splitlines()[3].index("a: A") + 3 + 1)  # one more UTF-16 unit
+    _, location = _with_server(
+        text,
+        lambda client: client.text_document_definition_async(
+            lsp.DefinitionParams(lsp.TextDocumentIdentifier(URI), use)
+        ),
+    )
+
+    assert location == lsp.Location(URI, lsp.Range(lsp.Position(0, 7), lsp.Position(0, 8)))
+
+
+def test_references() -> None:
+    _, locations = _with_server(
+        "struct A {\n    x: u8;\n}\nstruct B { a: A; }\n",
+        lambda client: client.text_document_references_async(
+            lsp.ReferenceParams(
+                context=lsp.ReferenceContext(include_declaration=False),
+                text_document=lsp.TextDocumentIdentifier(URI),
+                position=lsp.Position(0, 7),
+            )
+        ),
+    )
+
+    assert locations == [lsp.Location(URI, lsp.Range(lsp.Position(3, 14), lsp.Position(3, 15)))]
