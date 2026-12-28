@@ -124,3 +124,18 @@ def test_errors_do_not_remove_the_outline() -> None:
 
     _, outlines = _with_server("struct A { x: u8; }", edit)
     assert outlines == [["A"], ["A"], ["B"], []]  # an empty document has no errors
+
+
+def test_completion() -> None:
+    text = 'const C: bytes[1] = ascii("😀"); struct A { endian '
+    _, items = _with_server(
+        text,
+        lambda client: client.text_document_completion_async(
+            lsp.CompletionParams(lsp.TextDocumentIdentifier(URI), lsp.Position(0, len(text) + 1))
+        ),
+    )
+
+    assert items == [
+        lsp.CompletionItem("little", kind=lsp.CompletionItemKind.Keyword),
+        lsp.CompletionItem("big", kind=lsp.CompletionItemKind.Keyword),
+    ]

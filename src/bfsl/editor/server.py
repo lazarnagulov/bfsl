@@ -5,6 +5,7 @@ from pygls.server import LanguageServer
 from pygls.workspace import TextDocument
 
 from bfsl import __version__
+from bfsl.editor.completion import complete
 from bfsl.editor.folding import find_folds
 from bfsl.editor.navigation import find_definition, find_references
 from bfsl.editor.outline import Symbol, find_symbols
@@ -54,6 +55,12 @@ def references(params: lsp.ReferenceParams) -> list[lsp.Location]:
     line, column = _line_and_column(document, params.position)
     locs = find_references(_valid_text(document), line, column, params.context.include_declaration)
     return [lsp.Location(document.uri, _range(document, loc)) for loc in locs]
+
+
+@server.feature(lsp.TEXT_DOCUMENT_COMPLETION, lsp.CompletionOptions(trigger_characters=[".", "$"]))
+def completion(params: lsp.CompletionParams) -> list[lsp.CompletionItem]:
+    document = server.workspace.get_text_document(params.text_document.uri)
+    return complete(document.source, _valid_text(document), document.offset_at_position(params.position))
 
 
 @server.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)

@@ -5,7 +5,7 @@ from lsprotocol.types import SymbolKind
 from bfsl import ir
 from bfsl.frontends.text import translate_text
 
-# Icons. LSP has a fixed list, so some are only the closest match. Everything else is a Field.
+# icons
 _KINDS: dict[type[ir.Node], SymbolKind] = {
     ir.ConstDecl: SymbolKind.Constant,
     ir.EnumDecl: SymbolKind.Enum,
@@ -35,10 +35,14 @@ def find_symbols(text: str) -> list[Symbol]:
 def _symbols_in(node: ir.Node) -> list[Symbol]:
     """The parts of ``node`` that declare a name."""
     return [
-        Symbol(name, _KINDS.get(type(child), SymbolKind.Field), child.loc, _symbols_in(child))
+        Symbol(name, symbol_kind(child), child.loc, _symbols_in(child))
         for child in ir.children(node)
         if (name := declared_name(child)) is not None
     ]
+
+
+def symbol_kind(node: ir.Node) -> SymbolKind:
+    return _KINDS.get(type(node), SymbolKind.Field)
 
 
 def declared_name(node: ir.Node) -> str | None:
