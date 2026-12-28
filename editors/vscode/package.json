@@ -1,7 +1,7 @@
 {
   "name": "bfsl-language-server",
   "displayName": "BFSL Language Server",
-  "description": "Starts the language server for BFSL (Binary Format Specification Language)",
+  "description": "Completion, navigation, folding and outline for BFSL (Binary Format Specification Language)",
   "version": "0.1.0",
   "publisher": "bfsl",
   "private": true,
@@ -21,7 +21,13 @@
       }
     ]
   },
+  "scripts": {
+    "package": "vsce package --skip-license --out bfsl-language-server.vsix"
+  },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.0.0"
   }
 }

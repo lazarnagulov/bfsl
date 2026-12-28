@@ -18,11 +18,13 @@ server = LanguageServer("bfsl", __version__)
 _valid_texts: dict[str, str] = {}
 
 
+# start message
 @server.feature(lsp.INITIALIZED)
 def initialized(_params: lsp.InitializedParams) -> None:
     server.show_message_log(f"BFSL language server {__version__} started")
 
 
+# code folding
 @server.feature(lsp.TEXT_DOCUMENT_FOLDING_RANGE)
 def folding_range(params: lsp.FoldingRangeParams) -> list[lsp.FoldingRange]:
     document = server.workspace.get_text_document(params.text_document.uri)
@@ -36,12 +38,14 @@ def folding_range(params: lsp.FoldingRangeParams) -> list[lsp.FoldingRange]:
     ]
 
 
+# outline
 @server.feature(lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
 def document_symbol(params: lsp.DocumentSymbolParams) -> list[lsp.DocumentSymbol]:
     document = server.workspace.get_text_document(params.text_document.uri)
     return [_document_symbol(document, symbol) for symbol in find_symbols(_valid_text(document))]
 
 
+# go to definition
 @server.feature(lsp.TEXT_DOCUMENT_DEFINITION)
 def definition(params: lsp.DefinitionParams) -> lsp.Location | None:
     document = server.workspace.get_text_document(params.text_document.uri)
@@ -49,6 +53,7 @@ def definition(params: lsp.DefinitionParams) -> lsp.Location | None:
     return lsp.Location(document.uri, _range(document, loc)) if loc else None
 
 
+# find references
 @server.feature(lsp.TEXT_DOCUMENT_REFERENCES)
 def references(params: lsp.ReferenceParams) -> list[lsp.Location]:
     document = server.workspace.get_text_document(params.text_document.uri)
@@ -57,12 +62,14 @@ def references(params: lsp.ReferenceParams) -> list[lsp.Location]:
     return [lsp.Location(document.uri, _range(document, loc)) for loc in locs]
 
 
+# code completion
 @server.feature(lsp.TEXT_DOCUMENT_COMPLETION, lsp.CompletionOptions(trigger_characters=[".", "$"]))
 def completion(params: lsp.CompletionParams) -> list[lsp.CompletionItem]:
     document = server.workspace.get_text_document(params.text_document.uri)
     return complete(document.source, _valid_text(document), document.offset_at_position(params.position))
 
 
+# cleanup when a document is closed
 @server.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
 def did_close(params: lsp.DidCloseTextDocumentParams) -> None:
     _valid_texts.pop(params.text_document.uri, None)
