@@ -263,6 +263,13 @@ def test_errors_become_diagnostics(text: str, code: str, line: int, column: int)
     assert result.module.declarations == []
 
 
+@pytest.mark.parametrize("text", ["", "\n  \n"])
+def test_empty_document(text: str) -> None:
+    result = translate_text(text)
+    assert result.module.declarations == []
+    assert result.diagnostics == []
+
+
 def test_integer_types() -> None:
     module = translate("const C: i32 = -1;")
     const = module.declarations[0]

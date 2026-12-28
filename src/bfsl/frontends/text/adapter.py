@@ -79,6 +79,8 @@ def translate_text(text: str, file: str | None = None) -> TextResult:
         return _failed(error, file, "text.syntax")
     except TextXSemanticError as error:
         return _failed(error, file, "text.semantic")
+    if isinstance(model, str):  # what textX returns when there are no declarations
+        return TextResult(Module(loc=SourceLocation(file)))
     return TextResult(_Translator(model, file).module(model))
 
 
