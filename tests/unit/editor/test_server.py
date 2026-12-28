@@ -51,3 +51,23 @@ def test_folding() -> None:
         lsp.FoldingRange(start_line=2, end_line=3),
         lsp.FoldingRange(start_line=0, end_line=1, kind=lsp.FoldingRangeKind.Comment),
     ]
+
+
+def test_outline() -> None:
+    # the emoji takes two UTF-16 units, so the columns after it differ from Python string indexes
+    text = 'const C: bytes[1] = ascii("😀"); struct A {\n    x: u8;\n}\n'
+    _, symbols = _with_server(
+        text,
+        lambda client: client.text_document_document_symbol_async(
+            lsp.DocumentSymbolParams(lsp.TextDocumentIdentifier(URI))
+        ),
+    )
+
+    assert symbols is not None
+    constant, struct = symbols
+    assert isinstance(struct, lsp.DocumentSymbol) and struct.children
+    assert (constant.name, constant.kind) == ("C", lsp.SymbolKind.Constant)
+    assert (struct.name, struct.kind) == ("A", lsp.SymbolKind.Struct)
+    column = text.index("struct") + 1
+    assert struct.range == lsp.Range(lsp.Position(0, column), lsp.Position(2, 1))
+    assert struct.children[0].range == lsp.Range(lsp.Position(1, 4), lsp.Position(1, 10))

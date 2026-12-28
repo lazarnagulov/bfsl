@@ -2,9 +2,12 @@
 
 from lsprotocol import types as lsp
 from pygls.server import LanguageServer
+from pygls.workspace import TextDocument
 
 from bfsl import __version__
 from bfsl.editor.folding import find_folds
+from bfsl.editor.outline import Symbol, find_symbols
+from bfsl.ir import SourceLocation
 
 server = LanguageServer("bfsl", __version__)
 
@@ -25,3 +28,30 @@ def folding_range(params: lsp.FoldingRangeParams) -> list[lsp.FoldingRange]:
         )
         for fold in find_folds(document.source)
     ]
+
+
+@server.feature(lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
+def document_symbol(params: lsp.DocumentSymbolParams) -> list[lsp.DocumentSymbol]:
+    document = server.workspace.get_text_document(params.text_document.uri)
+    return [_document_symbol(document, symbol) for symbol in find_symbols(document.source)]
+
+
+def _document_symbol(document: TextDocument, symbol: Symbol) -> lsp.DocumentSymbol:
+    location = _range(document, symbol.loc)
+    return lsp.DocumentSymbol(
+        name=symbol.name,
+        kind=symbol.kind,
+        range=location,
+        selection_range=location,
+        children=[_document_symbol(document, child) for child in symbol.children],
+    )
+
+
+def _range(document: TextDocument, loc: SourceLocation | None) -> lsp.Range:
+    """The IR counts lines and columns from 1, LSP from 0."""
+    assert loc is not None and loc.line is not None and loc.column is not None
+    assert loc.end_line is not None and loc.end_column is not None
+    start = lsp.Position(loc.line - 1, loc.column - 1)
+    end = lsp.Position(loc.end_line - 1, loc.end_column - 1)
+    return document.position_codec.range_to_client_units(document.lines, lsp.Range(start, end))
+
