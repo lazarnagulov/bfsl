@@ -99,3 +99,28 @@ def test_references() -> None:
     )
 
     assert locations == [lsp.Location(URI, lsp.Range(lsp.Position(3, 14), lsp.Position(3, 15)))]
+
+
+def test_errors_do_not_remove_the_outline() -> None:
+    async def names(client: BaseLanguageClient) -> list[str]:
+        document = lsp.TextDocumentIdentifier(URI)
+        symbols = await client.text_document_document_symbol_async(lsp.DocumentSymbolParams(document))
+        return [symbol.name for symbol in symbols or []]
+
+    def change(client: BaseLanguageClient, version: int, text: str) -> None:
+        client.text_document_did_change(
+            lsp.DidChangeTextDocumentParams(
+                lsp.VersionedTextDocumentIdentifier(version, URI),
+                [lsp.TextDocumentContentChangeEvent_Type2(text)],
+            )
+        )
+
+    async def edit(client: BaseLanguageClient) -> list[list[str]]:
+        outlines = [await names(client)]
+        for version, text in enumerate(["struct A { x: ", "struct B { x: u8; }", ""], start=2):
+            change(client, version, text)
+            outlines.append(await names(client))
+        return outlines
+
+    _, outlines = _with_server("struct A { x: u8; }", edit)
+    assert outlines == [["A"], ["A"], ["B"], []]  # an empty document has no errors

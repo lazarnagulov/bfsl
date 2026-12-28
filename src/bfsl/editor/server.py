@@ -8,9 +8,13 @@ from bfsl import __version__
 from bfsl.editor.folding import find_folds
 from bfsl.editor.navigation import find_definition, find_references
 from bfsl.editor.outline import Symbol, find_symbols
+from bfsl.frontends.text import translate_text
 from bfsl.ir import SourceLocation
 
 server = LanguageServer("bfsl", __version__)
+
+# The last text without errors of every open document, by URI. See `_valid_text`.
+_valid_texts: dict[str, str] = {}
 
 
 @server.feature(lsp.INITIALIZED)
@@ -34,13 +38,13 @@ def folding_range(params: lsp.FoldingRangeParams) -> list[lsp.FoldingRange]:
 @server.feature(lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL)
 def document_symbol(params: lsp.DocumentSymbolParams) -> list[lsp.DocumentSymbol]:
     document = server.workspace.get_text_document(params.text_document.uri)
-    return [_document_symbol(document, symbol) for symbol in find_symbols(document.source)]
+    return [_document_symbol(document, symbol) for symbol in find_symbols(_valid_text(document))]
 
 
 @server.feature(lsp.TEXT_DOCUMENT_DEFINITION)
 def definition(params: lsp.DefinitionParams) -> lsp.Location | None:
     document = server.workspace.get_text_document(params.text_document.uri)
-    loc = find_definition(document.source, *_line_and_column(document, params.position))
+    loc = find_definition(_valid_text(document), *_line_and_column(document, params.position))
     return lsp.Location(document.uri, _range(document, loc)) if loc else None
 
 
@@ -48,8 +52,21 @@ def definition(params: lsp.DefinitionParams) -> lsp.Location | None:
 def references(params: lsp.ReferenceParams) -> list[lsp.Location]:
     document = server.workspace.get_text_document(params.text_document.uri)
     line, column = _line_and_column(document, params.position)
-    locs = find_references(document.source, line, column, params.context.include_declaration)
+    locs = find_references(_valid_text(document), line, column, params.context.include_declaration)
     return [lsp.Location(document.uri, _range(document, loc)) for loc in locs]
+
+
+@server.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
+def did_close(params: lsp.DidCloseTextDocumentParams) -> None:
+    _valid_texts.pop(params.text_document.uri, None)
+
+
+def _valid_text(document: TextDocument) -> str:
+    """The text of the document or, while it has errors, its last version without them."""
+    text = document.source
+    if text != _valid_texts.get(document.uri) and not translate_text(text).diagnostics:
+        _valid_texts[document.uri] = text
+    return _valid_texts.get(document.uri, text)
 
 
 def _document_symbol(document: TextDocument, symbol: Symbol) -> lsp.DocumentSymbol:
@@ -76,4 +93,3 @@ def _range(document: TextDocument, loc: SourceLocation | None) -> lsp.Range:
     start = lsp.Position(loc.line - 1, loc.column - 1)
     end = lsp.Position(loc.end_line - 1, loc.end_column - 1)
     return document.position_codec.range_to_client_units(document.lines, lsp.Range(start, end))
-
