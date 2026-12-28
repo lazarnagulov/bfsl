@@ -1,16 +1,16 @@
 import re
 from dataclasses import dataclass
 
-_TOKEN = re.compile(r'"[^"]*"|//.*|[{}]') # skip braces inside comments and strings
+_TOKEN = re.compile(r'"[^"]*"|//.*|[{}]')  # skip braces inside comments and strings
 
 
 @dataclass(frozen=True)
 class Fold:
     """
-        Lines from start to end, counted from 0.
-        When folded, only start stays visible.
+    Lines from start to end, counted from 0.
+    When folded, only start stays visible.
     """
-    
+
     start: int
     end: int
     is_comment: bool = False
