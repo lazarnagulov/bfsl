@@ -28,9 +28,15 @@ _CASE_VALUE = re.compile(r"\bswitch\s+(\$?\w+(?:\.\w+)*)\s*\{(?:[^{};]*;)*\s*\Z"
 _ARGUMENT = re.compile(r"\b(\w+)\s*\(\s*\Z")
 
 
+def word_before(text: str, offset: int) -> str:
+    """The part of a word, with its ``$``, that is already written before ``offset``."""
+    match = _WORD_BEFORE_CURSOR.search(text[:offset])
+    return match.group() if match else ""
+
+
 def complete(text: str, valid_text: str, offset: int) -> list[CompletionItem]:
     """What can be written at ``offset``. Declarations are taken from ``valid_text``, which has no errors."""
-    before = _WORD_BEFORE_CURSOR.sub("", text[:offset])  # without the word that is being typed
+    before = text[: offset - len(word_before(text, offset))]  # without the word that is being typed
     skipped = list(_COMMENT_OR_STRING.finditer(before))
     if skipped and skipped[-1].end() == len(before) and skipped[-1].group().startswith("//"):
         return []  # in a comment

@@ -4,6 +4,7 @@ import asyncio
 import sys
 from collections.abc import Awaitable, Callable
 
+import pytest
 from lsprotocol import types as lsp
 from pygls.lsp.client import BaseLanguageClient
 
@@ -172,7 +173,26 @@ def test_completion() -> None:
         ),
     )
 
+    here = lsp.Range(lsp.Position(0, len(text) + 1), lsp.Position(0, len(text) + 1))
+    keyword = lsp.CompletionItemKind.Keyword
     assert items == [
-        lsp.CompletionItem("little", kind=lsp.CompletionItemKind.Keyword),
-        lsp.CompletionItem("big", kind=lsp.CompletionItemKind.Keyword),
+        lsp.CompletionItem("little", kind=keyword, text_edit=lsp.TextEdit(here, "little")),
+        lsp.CompletionItem("big", kind=keyword, text_edit=lsp.TextEdit(here, "big")),
     ]
+
+
+@pytest.mark.parametrize("typed", ["$", "$va"])
+def test_completion_replaces_the_written_dollar(typed: str) -> None:
+    text = 'const C: bytes[1] = ascii("😀"); struct A { x: u8 where '
+    start = len(text) + 1  # the emoji takes two UTF-16 units
+    end = start + len(typed)
+    _, items = _with_server(
+        text + typed,
+        lambda client: client.text_document_completion_async(
+            lsp.CompletionParams(lsp.TextDocumentIdentifier(URI), lsp.Position(0, end))
+        ),
+    )
+
+    assert isinstance(items, list)
+    (value,) = [item for item in items if item.label == "$value"]
+    assert value.text_edit == lsp.TextEdit(lsp.Range(lsp.Position(0, start), lsp.Position(0, end)), "$value")

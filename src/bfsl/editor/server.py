@@ -8,7 +8,7 @@ from pygls.workspace import TextDocument
 
 from bfsl import __version__
 from bfsl.diagnostics import Severity
-from bfsl.editor.completion import complete
+from bfsl.editor.completion import complete, word_before
 from bfsl.editor.folding import find_folds
 from bfsl.editor.navigation import find_definition, find_references
 from bfsl.editor.outline import Symbol, find_symbols
@@ -82,7 +82,15 @@ def references(params: lsp.ReferenceParams) -> list[lsp.Location]:
 @server.feature(lsp.TEXT_DOCUMENT_COMPLETION, lsp.CompletionOptions(trigger_characters=[".", "$"]))
 def completion(params: lsp.CompletionParams) -> list[lsp.CompletionItem]:
     document = server.workspace.get_text_document(params.text_document.uri)
-    return complete(document.source, _valid_text(document), document.offset_at_position(params.position))
+    offset = document.offset_at_position(params.position)
+    items = complete(document.source, _valid_text(document), offset)
+
+    # what a suggestion replaces; without it, VS Code keeps the `$` that is already written
+    typed = document.position_codec.client_num_units(word_before(document.source, offset))
+    start = lsp.Position(params.position.line, params.position.character - typed)
+    for item in items:
+        item.text_edit = lsp.TextEdit(lsp.Range(start, params.position), item.label)
+    return items
 
 
 # errors when a document is opened
