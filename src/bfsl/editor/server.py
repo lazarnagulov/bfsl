@@ -1,21 +1,33 @@
-"""The BFSL language server. It runs next to textX-LS, which reports the errors."""
+"""The BFSL language server. It runs next to textX-LS, which reports syntax errors."""
+
+import asyncio
 
 from lsprotocol import types as lsp
 from pygls.server import LanguageServer
 from pygls.workspace import TextDocument
 
 from bfsl import __version__
+from bfsl.diagnostics import Severity
 from bfsl.editor.completion import complete
 from bfsl.editor.folding import find_folds
 from bfsl.editor.navigation import find_definition, find_references
 from bfsl.editor.outline import Symbol, find_symbols
 from bfsl.frontends.text import translate_text
 from bfsl.ir import SourceLocation
+from bfsl.pipeline import check_text
 
 server = LanguageServer("bfsl", __version__)
 
 # The last text without errors of every open document, by URI. See `_valid_text`.
 _valid_texts: dict[str, str] = {}
+
+_TYPING_PAUSE = 0.3  # seconds without changes before a document is analyzed
+
+_SEVERITIES = {
+    Severity.ERROR: lsp.DiagnosticSeverity.Error,
+    Severity.WARNING: lsp.DiagnosticSeverity.Warning,
+    Severity.INFO: lsp.DiagnosticSeverity.Information,
+}
 
 
 # start message
@@ -73,10 +85,42 @@ def completion(params: lsp.CompletionParams) -> list[lsp.CompletionItem]:
     return complete(document.source, _valid_text(document), document.offset_at_position(params.position))
 
 
+# errors when a document is opened
+@server.feature(lsp.TEXT_DOCUMENT_DID_OPEN)
+def did_open(params: lsp.DidOpenTextDocumentParams) -> None:
+    _publish_diagnostics(server.workspace.get_text_document(params.text_document.uri))
+
+
+# errors after a pause in typing
+@server.feature(lsp.TEXT_DOCUMENT_DID_CHANGE)
+async def did_change(params: lsp.DidChangeTextDocumentParams) -> None:
+    await asyncio.sleep(_TYPING_PAUSE)
+    document = server.workspace.text_documents.get(params.text_document.uri)
+    if document and document.version == params.text_document.version:  # not closed or changed since
+        _publish_diagnostics(document)
+
+
 # cleanup when a document is closed
 @server.feature(lsp.TEXT_DOCUMENT_DID_CLOSE)
 def did_close(params: lsp.DidCloseTextDocumentParams) -> None:
     _valid_texts.pop(params.text_document.uri, None)
+    server.publish_diagnostics(params.text_document.uri, [])
+
+
+def _publish_diagnostics(document: TextDocument) -> None:
+    """Replaces the errors shown in the document, except those that textX-LS already reports."""
+    diagnostics = [
+        lsp.Diagnostic(
+            range=_range(document, diagnostic.location),
+            message=diagnostic.message,
+            severity=_SEVERITIES[diagnostic.severity],
+            code=diagnostic.code,
+            source="bfsl",
+        )
+        for diagnostic in check_text(document.source).diagnostics
+        if not (diagnostic.code or "").startswith("text.")
+    ]
+    server.publish_diagnostics(document.uri, diagnostics, document.version)
 
 
 def _valid_text(document: TextDocument) -> str:

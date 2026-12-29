@@ -101,29 +101,66 @@ def test_references() -> None:
     assert locations == [lsp.Location(URI, lsp.Range(lsp.Position(3, 14), lsp.Position(3, 15)))]
 
 
+def _change(client: BaseLanguageClient, version: int, text: str) -> None:
+    client.text_document_did_change(
+        lsp.DidChangeTextDocumentParams(
+            lsp.VersionedTextDocumentIdentifier(version, URI),
+            [lsp.TextDocumentContentChangeEvent_Type2(text)],
+        )
+    )
+
+
 def test_errors_do_not_remove_the_outline() -> None:
     async def names(client: BaseLanguageClient) -> list[str]:
         document = lsp.TextDocumentIdentifier(URI)
         symbols = await client.text_document_document_symbol_async(lsp.DocumentSymbolParams(document))
         return [symbol.name for symbol in symbols or []]
 
-    def change(client: BaseLanguageClient, version: int, text: str) -> None:
-        client.text_document_did_change(
-            lsp.DidChangeTextDocumentParams(
-                lsp.VersionedTextDocumentIdentifier(version, URI),
-                [lsp.TextDocumentContentChangeEvent_Type2(text)],
-            )
-        )
-
     async def edit(client: BaseLanguageClient) -> list[list[str]]:
         outlines = [await names(client)]
         for version, text in enumerate(["struct A { x: ", "struct B { x: u8; }", ""], start=2):
-            change(client, version, text)
+            _change(client, version, text)
             outlines.append(await names(client))
         return outlines
 
     _, outlines = _with_server("struct A { x: u8; }", edit)
     assert outlines == [["A"], ["A"], ["B"], []]  # an empty document has no errors
+
+
+def test_diagnostics() -> None:
+    unknown_name = 'const C: bytes[1] = ascii("😀"); struct A { x: bytes[n]; }'
+    failed_assert = "struct A {\n    x: u8;\n    assert size_of(Self) == 2;\n}"
+
+    async def edit(client: BaseLanguageClient) -> list[lsp.PublishDiagnosticsParams]:
+        published: asyncio.Queue[lsp.PublishDiagnosticsParams] = asyncio.Queue()
+
+        @client.feature(lsp.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS)
+        def publish_diagnostics(params: lsp.PublishDiagnosticsParams) -> None:
+            published.put_nowait(params)
+
+        results = [await published.get()]
+        _change(client, 2, "struct A { x: u8; }")
+        _change(client, 3, failed_assert)
+        results.append(await published.get())
+        _change(client, 4, "struct A { x: ")
+        results.append(await published.get())
+        client.text_document_did_close(lsp.DidCloseTextDocumentParams(lsp.TextDocumentIdentifier(URI)))
+        results.append(await published.get())
+        return results
+
+    _, (opened, changed, syntax_error, closed) = _with_server(unknown_name, edit)
+
+    diagnostic, not_ascii = sorted(opened.diagnostics, key=lambda d: -d.range.start.character)
+    column = unknown_name.index("n]") + 1  # the emoji takes two UTF-16 units
+    assert diagnostic.range == lsp.Range(lsp.Position(0, column), lsp.Position(0, column + 1))
+    assert diagnostic.message == "unknown name 'n'"
+    assert "ASCII" in not_ascii.message
+    assert (diagnostic.severity, diagnostic.source) == (lsp.DiagnosticSeverity.Error, "bfsl")
+
+    assert changed.version == 3  # version 2 was replaced before the pause ended
+    assert [(d.code, d.range.start.line) for d in changed.diagnostics] == [("layout.assert-failed", 2)]
+    assert syntax_error.diagnostics == []  # reported by textX-LS
+    assert closed.diagnostics == []
 
 
 def test_completion() -> None:
