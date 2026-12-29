@@ -263,6 +263,20 @@ def test_errors_become_diagnostics(text: str, code: str, line: int, column: int)
     assert result.module.declarations == []
 
 
+def test_member_access_locations() -> None:
+    result = translate_text("const C: bytes[1] = a.b.c;", file="spec.bfsl").module.declarations[0]
+    assert isinstance(result, ConstDecl) and isinstance(result.value, MemberAccess)
+    assert result.value.loc == SourceLocation("spec.bfsl", 1, 21, 1, 26)
+    assert result.value.operand.loc == SourceLocation("spec.bfsl", 1, 21, 1, 24)
+
+
+@pytest.mark.parametrize("text", ["", "\n  \n"])
+def test_empty_document(text: str) -> None:
+    result = translate_text(text)
+    assert result.module.declarations == []
+    assert result.diagnostics == []
+
+
 def test_integer_types() -> None:
     module = translate("const C: i32 = -1;")
     const = module.declarations[0]
