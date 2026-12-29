@@ -11,6 +11,7 @@ from support.build import (
     bitfield,
     bytes_,
     const,
+    dot,
     enum,
     field,
     format_,
@@ -19,6 +20,7 @@ from support.build import (
     pad,
     remaining,
     struct,
+    switch,
     union,
     until,
 )
@@ -111,7 +113,12 @@ def test_module_header_includes_consts_and_forward_declarations(
     fmt = NameFormatter.from_settings(default_settings)
     u = union("Payload", raw=bytes_(remaining()))
     s = struct("Header", field("id", "u8"))
-    f = format_("Packet", field("hdr", "Header"), field("body", "Payload"))
+    f = format_(
+        "Packet",
+        field("hdr", "Header"),
+        field("kind", "u8"),
+        field("body", "Payload", switch=switch("kind", [(1, "raw")])),
+    )
     _, mod_h = gen_headers(
         generator, module(u, s, f), module_name="net", settings=default_settings, tmp_path=tmp_path
     )
@@ -423,7 +430,11 @@ def test_module_header_topologically_orders_dependent_types(
     generator: CGenerator, default_settings: CGeneratorSettings, tmp_path: Path
 ):
     fmt = NameFormatter.from_settings(default_settings)
-    pkt = format_("Packet", field("hdr", "Header"), field("payload", "Payload"))
+    pkt = format_(
+        "Packet",
+        field("hdr", "Header"),
+        field("payload", "Payload", switch=switch(dot("hdr", "ver"), [(1, "raw")], default="hdr")),
+    )
     payload = union("Payload", raw=bytes_(4), hdr="Header")
     hdr = struct("Header", field("ver", "u8"))
 
