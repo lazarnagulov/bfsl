@@ -35,6 +35,7 @@ from bfsl.ir import (
     Expr,
     Field,
     FormatDecl,
+    IntKind,
     Name,
     NamedType,
     Node,
@@ -56,7 +57,9 @@ KEYWORDS = frozenset(
     }
 )  # fmt: skip
 
-CHECKSUM_ALGORITHMS = frozenset({"crc32"})
+CHECKSUM_ALGORITHMS: dict[str, IntKind] = {"crc32": IntKind.U32}
+"""The checksum algorithms (language design, appendix A.5) and the type of the field that stores
+each checksum."""
 
 type _Named = Decl | Field | EnumMember | BitfieldMember | UnionAlternative
 

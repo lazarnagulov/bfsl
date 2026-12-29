@@ -406,17 +406,27 @@ def test_sizes_do_not_depend_on_declaration_order(reverse):
     assert table(lay, a) == [("b", 0, 2), ("x", 2, 1)]
 
 
+def _user_of_b():
+    return struct("A", field("b1", "B"), field("b2", "B"), field("many", array("B", 2)))
+
+
+def _user_of_union_b():
+    # a union field needs a `switch`, so a union cannot be an array element
+    return struct(
+        "A", field("k", "u8"), *(field(f"b{i}", "B", switch=switch("k", [(1, "a")])) for i in (1, 2))
+    )
+
+
 @pytest.mark.parametrize(
-    "bad, code",
+    "bad, code, user",
     [
-        (struct("B", field("x", bytes_(unary("-", 1)))), "layout.negative-size"),
-        (bitfield("B", "u8", bit("x", 5), bit("y", 5)), "layout.bitfield-overflow"),
-        (union("B", a=bytes_(unary("-", 1))), "layout.negative-size"),
+        (struct("B", field("x", bytes_(unary("-", 1)))), "layout.negative-size", _user_of_b),
+        (bitfield("B", "u8", bit("x", 5), bit("y", 5)), "layout.bitfield-overflow", _user_of_b),
+        (union("B", a=bytes_(unary("-", 1))), "layout.negative-size", _user_of_union_b),
     ],
 )
-def test_error_in_a_type_declared_after_its_user_is_reported_once(bad, code):
-    user = struct("A", field("b1", "B"), field("b2", "B"), field("many", array("B", 2)))
-    assert codes(module(user, bad)) == [code]
+def test_error_in_a_type_declared_after_its_user_is_reported_once(bad, code, user):
+    assert codes(module(user(), bad)) == [code]
 
 
 def test_error_in_a_type_reached_through_several_levels_is_reported_once():
