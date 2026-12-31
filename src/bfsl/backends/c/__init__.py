@@ -16,6 +16,10 @@ def bfsl_c_generator(
     **kwargs: Any,
 ) -> None:
     """Generating C parsers from BFSL"""
+    from bfsl import pipeline  # imported here: the pipeline imports the C backend
 
-    # TODO: Call the pipeline.py once implemented
-    _ = (metamodel, model, output_path, overwrite, custom_args, kwargs)
+    # textX has already parsed the model, but the pipeline starts from the file so that it
+    # reports the same diagnostics as `bfsl generate`. Files are only written when they change,
+    # so `overwrite` makes no difference. `custom_args` override the configured settings.
+    _ = (metamodel, overwrite, kwargs)
+    pipeline.generate_file(model._tx_filename, output_path, target="c", overrides=custom_args)

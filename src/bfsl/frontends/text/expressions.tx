@@ -49,7 +49,7 @@ Unary:
 
 
 MemberAccess:
-    operand=Primary ('.' members=Identifier)* // e.g. flags.ack, $last.kind, OptionKind.END
+    operand=Primary ('.' members=Name)* // e.g. flags.ack, $last.kind, OptionKind.END
 ;
 
 Primary:
