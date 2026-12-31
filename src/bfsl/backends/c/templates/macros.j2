@@ -34,9 +34,9 @@
     /* {{ mem.kind }} {{ mem.name }}: {{ mem.ir_type_kind }}{% if mem.offset is not none %} @ {{ mem.offset }}{% endif %}{% if mem.size is not none %} ({{ mem.size }}B){% endif %} */
 {%- endmacro %}
 
-{% macro check_status(st_var, offset_expr, field_name, msg_literal, diag_var="diag") %}
+{% macro check_status(st_var, offset_expr, field_name, msg_literal, diag_var="diag", cleanup_label="cleanup") %}
 if ({{ st_var }} != BFSL_OK) {
     bfsl_diag_set({{ diag_var }}, {{ st_var }}, {{ offset_expr }}, "{{ field_name }}", {{ msg_literal }});
-    return {{ st_var }};
+    goto {{ cleanup_label }};
 }
 {%- endmacro %}

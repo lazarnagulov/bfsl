@@ -147,6 +147,24 @@ class CGenerator:
             extra["consts_header_name"] = consts_header_name
         return extra
 
+    def _type_context(
+        self,
+        module: Module | None,
+        module_name: str,
+        analysis: AnalysisContext | None,
+        formatter: NameFormatter | None,
+        settings: CGeneratorSettings | None,
+    ) -> dict[str, Any]:
+        if module is None:
+            return {}
+        mv = self._module_view(module, module_name, analysis, formatter, settings)
+        return {
+            "bitfields": mv.bitfields,
+            "unions": mv.unions,
+            "structs": mv.structs,
+            "formats": mv.formats,
+        }
+
     def _module_view(
         self,
         module: Module,
@@ -262,6 +280,7 @@ class CGenerator:
                 newline=newline,
                 formatter=formatter,
                 settings=settings,
+                source_module=module,
             )
 
         changed = False
@@ -279,6 +298,7 @@ class CGenerator:
                 newline=newline,
                 formatter=formatter,
                 settings=settings,
+                source_module=module,
             )
         return changed
 
@@ -291,6 +311,7 @@ class CGenerator:
         newline: NewlineMode | str = "lf",
         formatter: NameFormatter | None = None,
         settings: CGeneratorSettings | None = None,
+        source_module: Module | None = None,
     ) -> bool:
         view = build_parse_module_view(
             formats,
@@ -298,12 +319,20 @@ class CGenerator:
             analysis=analysis,
             formatter=_effective_formatter(formatter, settings),
         )
+        type_extra = self._type_context(
+            source_module,
+            module_name,
+            analysis,
+            formatter,
+            settings,
+        )
         return self.renderer.generate(
             "parse.c.j2",
             output_path,
             view,
             newline=_effective_newline(newline, settings),
             **self._template_extra(settings),
+            **type_extra,
         )
 
     def generate_format_parser(
@@ -315,6 +344,7 @@ class CGenerator:
         newline: NewlineMode | str = "lf",
         formatter: NameFormatter | None = None,
         settings: CGeneratorSettings | None = None,
+        source_module: Module | None = None,
     ) -> bool:
         return self.generate_format_parsers(
             [fmt],
@@ -324,4 +354,5 @@ class CGenerator:
             newline=newline,
             formatter=formatter,
             settings=settings,
+            source_module=source_module,
         )

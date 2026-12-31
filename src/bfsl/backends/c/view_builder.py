@@ -1,31 +1,45 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
+from bfsl.analysis.functions import FUNCTIONS, Function, Phase
 from bfsl.analysis.order import CyclicDependencyError, sort_by_value_dependencies
 from bfsl.analysis.semantics import Value
 from bfsl.backends import AnalysisContext
+from bfsl.backends.c.expr import EmitError, ExprContext, ExprEmitter
 from bfsl.backends.c.naming import NameFormatter
 from bfsl.backends.c.steps import (
     CheckExpectIntStep,
     ChecksumStep,
     CheckValidateStep,
     CheckWhereStep,
+    CleanupStep,
     ConditionGuardStep,
     InitVecStep,
     ReadArrayStep,
+    ReadBitfieldStep,
     ReadBytesStep,
+    ReadCompositeStep,
+    ReadFixedArrayStep,
+    ReadFixedBytesStep,
     ReadIntStep,
+    ReadRepeatArrayStep,
     SkipPaddingStep,
     Step,
-    SwitchCase,
     SwitchStep,
+)
+from bfsl.backends.c.steps import (
+    SwitchCase as StepSwitchCase,
 )
 from bfsl.ir.nodes import (
     ArrayType,
     BitfieldDecl,
+    Builtin,
+    BuiltinValue,
     BytesType,
+    Call,
+    Checksum,
     ConstDecl,
     Decl,
     Endian,
@@ -37,10 +51,16 @@ from bfsl.ir.nodes import (
     IntKind,
     IntLiteral,
     IntType,
+    MemberAccess,
     Module,
+    Name,
     NamedType,
     Padding,
+    Ref,
+    Repeat,
+    SelfRef,
     StructDecl,
+    Switch,
     TypeRef,
     UnionAlternative,
     UnionDecl,
@@ -83,6 +103,8 @@ _DECL_KIND_TAGS: dict[type[Decl], str] = {
     FormatDecl: "format",
     ConstDecl: "const",
 }
+
+LayoutResolver = Callable[[Call, Function, ExprContext], str | None]
 
 
 def _cursor_helper_for(kind: IntKind, endian: Endian | None) -> str:
@@ -132,34 +154,23 @@ def _c_type_for_bits(bits: int) -> str:
 
 
 def _decl_kind_tag(target: Decl) -> str | None:
-    for decl_type, tag in _DECL_KIND_TAGS.items():
-        if isinstance(target, decl_type):
-            return tag
-    return None
+    return _DECL_KIND_TAGS.get(type(target))
 
 
-def _named_c_type(
-    module_name: str,
-    target: Decl,
-    formatter: NameFormatter,
-) -> str:
+def _named_c_type(module_name: str, target: Decl, formatter: NameFormatter) -> str:
     kind = _decl_kind_tag(target)
     if kind is not None:
         return formatter.type_name(kind, module_name, target.name)
     return f"{formatter.prefix}{module_name.lower()}_{target.name.lower()}{formatter.type_suffix}"
 
 
-def _c_type_for_ref(
-    type_ref: TypeRef,
-    module_name: str,
-    formatter: NameFormatter,
-) -> str:
+def _c_type_for_ref(type_ref: TypeRef, module_name: str, formatter: NameFormatter) -> str:
     match type_ref:
         case IntType(kind=kind):
             return _INT_KIND_TO_C.get(kind, "uint8_t")
         case BytesType() | ArrayType():
             return "bfsl_vec"
-        case NamedType(target=target) if isinstance(target, Decl):
+        case NamedType(target=Decl() as target):
             return _named_c_type(module_name, target, formatter)
         case _:
             return "uint8_t"
@@ -170,25 +181,25 @@ def _field_c_type_and_suffix(
     module_name: str,
     formatter: NameFormatter,
     analysis: AnalysisContext | None,
-) -> tuple[str, str | None]:
+) -> tuple[str, str | None, str]:
     if isinstance(type_ref, BytesType):
-        raw_len = type_ref.length if type_ref.length is not None else getattr(type_ref, "size", None)
-        const_len = _const_int(raw_len, analysis)
+        const_len = _const_int(type_ref.length, analysis)
         if const_len is not None and const_len >= 0:
-            return "uint8_t", f"[{const_len}]" if const_len > 0 else "[1]"
-        return "bfsl_vec", None
+            suffix = f"[{const_len}]" if const_len > 0 else "[1]"
+            return "uint8_t", suffix, "inline"
+        return "bfsl_vec", None, "vec"
 
     if isinstance(type_ref, ArrayType):
         const_count = _const_int(type_ref.count, analysis)
         if const_count is not None and const_count > 0:
-            elem_type, elem_suffix = _field_c_type_and_suffix(
+            elem_type, elem_suffix, elem_storage = _field_c_type_and_suffix(
                 type_ref.element, module_name, formatter, analysis
             )
-            suffix = f"[{const_count}]{elem_suffix or ''}"
-            return elem_type, suffix
-        return "bfsl_vec", None
+            if elem_storage == "inline":
+                return elem_type, f"[{const_count}]{elem_suffix or ''}", "inline"
+        return "bfsl_vec", None, "vec"
 
-    return _c_type_for_ref(type_ref, module_name, formatter), None
+    return _c_type_for_ref(type_ref, module_name, formatter), None, "inline"
 
 
 def _alternative_size(alt: UnionAlternative, analysis: AnalysisContext | None) -> int | None:
@@ -197,8 +208,7 @@ def _alternative_size(alt: UnionAlternative, analysis: AnalysisContext | None) -
     if isinstance(alt.type, IntType):
         return alt.type.kind.size
     if isinstance(alt.type, BytesType):
-        length_expr = getattr(alt.type, "length", None) or getattr(alt.type, "size", None)
-        return _const_int(length_expr, analysis)
+        return _const_int(alt.type.length, analysis)
     return None
 
 
@@ -239,12 +249,11 @@ def _build_constant_view(
     analysis: AnalysisContext | None = None,
 ) -> ConstantView:
     c_expr = _const_int_expr(decl, decl.value, analysis)
-    view = ConstantView.from_decl(decl, upper_name, c_expr)
-    return ConstantView(
-        name=view.name,
+    return ConstantView.from_decl(
+        decl,
+        upper_name,
+        c_expr,
         macro_name=formatter.const_macro_name(upper_name, decl.name),
-        c_expr=view.c_expr,
-        raw_kind=view.raw_kind,
     )
 
 
@@ -313,15 +322,13 @@ def _build_composite_view(
         match item:
             case Field():
                 fl = comp_layout.fields.get(item) if comp_layout is not None else None
-                c_type, array_suffix = _field_c_type_and_suffix(item.type, module_name, formatter, analysis)
+                c_type, array_suffix, _ = _field_c_type_and_suffix(
+                    item.type, module_name, formatter, analysis
+                )
                 members.append(MemberView.from_field(item, c_type, fl, array_suffix=array_suffix))
             case Padding():
                 pad_size = _const_int(item.size, analysis)
                 members.append(MemberView.from_padding(idx, pad_size))
-
-    read_fn_name = formatter.read_fn_name(kind.value, module_name, decl.name)
-    free_fn_name = formatter.free_fn_name(base)
-    parse_fn_name = formatter.parse_fn_name(decl.name) if kind == CompositeKind.FORMAT else None
 
     return CompositeView.from_decl(
         decl,
@@ -330,9 +337,9 @@ def _build_composite_view(
         byte_size,
         members,
         module_name,
-        read_fn_name=read_fn_name,
-        free_fn_name=free_fn_name,
-        parse_fn_name=parse_fn_name,
+        read_fn_name=formatter.read_fn_name(kind.value, module_name, decl.name),
+        free_fn_name=formatter.free_fn_name(base),
+        parse_fn_name=formatter.parse_fn_name(decl.name) if kind == CompositeKind.FORMAT else None,
     )
 
 
@@ -344,7 +351,6 @@ def _build_union_view(
 ) -> UnionView:
     base = formatter.type_name("union", module_name, decl.name)
     byte_size = analysis.layout.type_sizes.get(decl) if analysis is not None else None
-
     alternatives = [
         UnionAlternativeView.from_alternative(
             alt,
@@ -353,7 +359,6 @@ def _build_union_view(
         )
         for alt in decl.alternatives
     ]
-
     read_fn_name = formatter.read_fn_name("union", module_name, decl.name)
     return UnionView.from_decl(decl, byte_size, base, read_fn_name, alternatives)
 
@@ -366,176 +371,517 @@ def _field_offset_expr(member: Field, analysis: AnalysisContext | None) -> str:
     return "cursor.pos"
 
 
-def _build_elem_steps(elem_type: TypeRef, decl_endian: Endian | None) -> tuple[str, list[Step]]:
-    if isinstance(elem_type, IntType):
-        elem_c_type = _INT_KIND_TO_C.get(elem_type.kind, "uint8_t")
-        eff_endian = decl_endian
-        return elem_c_type, [
-            ReadIntStep(
-                field_name="elem",
-                c_target_expr="elem",
-                cursor_helper=_cursor_helper_for(elem_type.kind, eff_endian),
-                c_temp_type="uint64_t",
-                c_field_type=elem_c_type,
-                offset_expr="cursor.pos",
+def _make_layout_resolvers(
+    decl: FormatDecl,
+    struct_c_type: str,
+    module_name: str,
+    formatter: NameFormatter,
+    analysis: AnalysisContext | None,
+) -> dict[Phase, LayoutResolver]:
+    def _resolve_size_of(call: Call, ctx: ExprContext) -> str:
+        if analysis is None or len(call.args) != 1:
+            raise EmitError(call, "size_of requires analysis context and 1 argument")
+        arg = call.args[0]
+        target_decl: Decl | None = None
+        if isinstance(arg, SelfRef):
+            target_decl = decl
+        elif isinstance(arg, (Name, NamedType)) and isinstance(arg.target, Decl):
+            target_decl = arg.target
+        if target_decl is None:
+            raise EmitError(call, "size_of target could not be resolved")
+        size = analysis.layout.type_sizes.get(target_decl)
+        if size is not None:
+            return str(size)
+        tag = _decl_kind_tag(target_decl)
+        if tag is not None:
+            return f"sizeof({formatter.type_name(tag, module_name, target_decl.name)})"
+        raise EmitError(call, f"cannot resolve size_of for declaration '{target_decl.name}'")
+
+    def _resolve_offset_of(call: Call, ctx: ExprContext) -> str:
+        if analysis is None or len(call.args) != 1:
+            raise EmitError(call, "offset_of requires analysis context and 1 argument")
+        arg = call.args[0]
+        field_target: Field | None = None
+        if isinstance(arg, Name) and isinstance(arg.target, Field):
+            field_target = arg.target
+        elif (
+            isinstance(arg, MemberAccess)
+            and isinstance(arg.operand, SelfRef)
+            and isinstance(arg.target, Field)
+        ):
+            field_target = arg.target
+        if field_target is None:
+            raise EmitError(call, "offset_of target field could not be resolved")
+        fl = analysis.layout.field_layout(field_target)
+        if fl is not None and fl.offset is not None:
+            return str(fl.offset)
+        return f"offsetof({struct_c_type}, {field_target.name})"
+
+    by_name: dict[str, Callable[[Call, ExprContext], str]] = {
+        "size_of": _resolve_size_of,
+        "offset_of": _resolve_offset_of,
+    }
+
+    def _dispatch(call: Call, fn: Function, ctx: ExprContext) -> str:
+        if fn.phase is not Phase.LAYOUT:
+            raise EmitError(call, f"expected LAYOUT phase for '{call.function}', got {fn.phase}")
+        resolver = by_name.get(call.function)
+        if resolver is None:
+            raise EmitError(call, f"unsupported layout function '{call.function}'")
+        return resolver(call, ctx)
+
+    return {Phase.LAYOUT: _dispatch}
+
+
+def _emit_expr(emitter: ExprEmitter | None, expr: Expr | None, ctx: ExprContext) -> str:
+    if expr is None:
+        raise ValueError("Expected non-None IR expression")
+    if emitter is None:
+        raise ValueError(f"ExprEmitter is required to emit {type(expr).__name__}")
+    return emitter.emit(expr, ctx)
+
+
+def _emit_length_expr(
+    expr: Expr | None,
+    analysis: AnalysisContext | None,
+    emitter: ExprEmitter | None,
+    ctx: ExprContext,
+) -> str:
+    const_val = _const_int(expr, analysis)
+    if const_val is not None and const_val >= 0:
+        return str(const_val)
+    if isinstance(expr, Builtin) and expr.value == BuiltinValue.REMAINING:
+        return ctx.remaining_expr
+    return _emit_expr(emitter, expr, ctx)
+
+
+def _named_type_steps(
+    target_expr: str,
+    field_name: str,
+    target: Decl,
+    module_name: str,
+    formatter: NameFormatter,
+    offset_expr: str,
+) -> tuple[str, list[Step]]:
+    c_type = _named_c_type(module_name, target, formatter)
+    kind_tag = _decl_kind_tag(target)
+    if kind_tag is None:
+        return c_type, []
+    read_fn = formatter.read_fn_name(kind_tag, module_name, target.name)
+    if isinstance(target, BitfieldDecl):
+        return c_type, [
+            ReadBitfieldStep(
+                field_name=field_name,
+                c_target_expr=target_expr,
+                read_fn_name=read_fn,
+                offset_expr=offset_expr,
             )
         ]
-    return "uint8_t", []
+    return c_type, [
+        ReadCompositeStep(
+            field_name=field_name,
+            c_target_expr=target_expr,
+            read_fn_name=read_fn,
+            free_fn_name=formatter.free_fn_name(c_type),
+            offset_expr=offset_expr,
+        )
+    ]
+
+
+def _build_elem_steps(
+    elem_type: TypeRef,
+    decl_endian: Endian | None,
+    module_name: str,
+    formatter: NameFormatter,
+) -> tuple[str, list[Step]]:
+    match elem_type:
+        case IntType(kind=kind):
+            elem_c_type = _INT_KIND_TO_C.get(kind, "uint8_t")
+            return elem_c_type, [
+                ReadIntStep(
+                    field_name="elem",
+                    c_target_expr="elem",
+                    cursor_helper=_cursor_helper_for(kind, decl_endian),
+                    offset_expr="cursor.pos",
+                )
+            ]
+        case NamedType(target=Decl() as target):
+            return _named_type_steps("elem", "elem", target, module_name, formatter, "cursor.pos")
+        case _:
+            return "uint8_t", []
+
+
+def _build_type_read_steps(
+    target_expr: str,
+    field_name: str,
+    type_ref: TypeRef,
+    decl_endian: Endian | None,
+    member_endian: Endian | None,
+    expect_expr: Expr | None,
+    module_name: str,
+    formatter: NameFormatter,
+    analysis: AnalysisContext | None,
+    emitter: ExprEmitter | None,
+    ctx: ExprContext,
+    offset_expr: str,
+    repeat: Repeat | None = None,
+) -> list[Step]:
+    match type_ref:
+        case IntType(kind=kind):
+            eff_endian = member_endian if member_endian is not None else decl_endian
+            steps: list[Step] = [
+                ReadIntStep(
+                    field_name=field_name,
+                    c_target_expr=target_expr,
+                    cursor_helper=_cursor_helper_for(kind, eff_endian),
+                    offset_expr=offset_expr,
+                )
+            ]
+            expected_val = _const_int(expect_expr, analysis)
+            if expected_val is not None:
+                steps.append(
+                    CheckExpectIntStep(
+                        field_name=field_name,
+                        actual_expr=target_expr,
+                        expected_literal=str(expected_val),
+                        offset_expr=offset_expr,
+                    )
+                )
+            return steps
+
+        case BytesType(length=length_expr):
+            const_len = _const_int(length_expr, analysis)
+            if const_len is not None and const_len >= 0:
+                return [
+                    ReadFixedBytesStep(
+                        field_name=field_name,
+                        target_expr=target_expr,
+                        length=const_len,
+                        offset_expr=offset_expr,
+                    )
+                ]
+            length_c = _emit_length_expr(length_expr, analysis, emitter, ctx)
+            return [
+                InitVecStep(
+                    field_name=field_name,
+                    vec_expr=target_expr,
+                    elem_size_expr="sizeof(uint8_t)",
+                    reserve_expr=None,
+                ),
+                ReadBytesStep(
+                    field_name=field_name,
+                    vec_expr=target_expr,
+                    length_expr=length_c,
+                    raw_length_kind=type(length_expr).__name__,
+                    offset_expr=offset_expr,
+                ),
+            ]
+
+        case ArrayType(element=element, count=count_expr):
+            elem_c_type, elem_steps = _build_elem_steps(
+                element, member_endian or decl_endian, module_name, formatter
+            )
+            const_count = _const_int(count_expr, analysis)
+            if const_count is not None and const_count > 0 and isinstance(element, (IntType, NamedType)):
+                return [
+                    ReadFixedArrayStep(
+                        field_name=field_name,
+                        target_expr=target_expr,
+                        elem_c_type=elem_c_type,
+                        count=const_count,
+                        elem_steps=elem_steps,
+                        elem_var_expr="elem",
+                        offset_expr=offset_expr,
+                    )
+                ]
+
+            if count_expr is None:
+                if repeat is None:
+                    raise ValueError(f"Array field '{field_name}' has neither count nor repeat clause")
+                repeat_ctx = ExprContext(
+                    module_name=ctx.module_name,
+                    enclosing_decl=ctx.enclosing_decl,
+                    field_base=ctx.field_base,
+                    value_expr=ctx.value_expr,
+                    last_expr="elem",
+                    remaining_expr=ctx.remaining_expr,
+                    local_bindings=ctx.local_bindings,
+                    pointer_exprs=ctx.pointer_exprs | {"elem"},
+                    layout_call_expr=ctx.layout_call_expr,
+                    runtime_call_expr=ctx.runtime_call_expr,
+                )
+                cond_c = _emit_expr(emitter, repeat.condition, repeat_ctx)
+                return [
+                    InitVecStep(
+                        field_name=field_name,
+                        vec_expr=target_expr,
+                        elem_size_expr=f"sizeof({elem_c_type})",
+                        reserve_expr=None,
+                    ),
+                    ReadRepeatArrayStep(
+                        field_name=field_name,
+                        vec_expr=target_expr,
+                        elem_c_type=elem_c_type,
+                        repeat_kind=repeat.kind.value,
+                        cond_expr=cond_c,
+                        elem_steps=elem_steps,
+                        elem_var_expr="elem",
+                        offset_expr=offset_expr,
+                    ),
+                ]
+
+            count_c = _emit_length_expr(count_expr, analysis, emitter, ctx)
+            return [
+                InitVecStep(
+                    field_name=field_name,
+                    vec_expr=target_expr,
+                    elem_size_expr=f"sizeof({elem_c_type})",
+                    reserve_expr=None,
+                ),
+                ReadArrayStep(
+                    field_name=field_name,
+                    vec_expr=target_expr,
+                    elem_c_type=elem_c_type,
+                    count_expr=count_c,
+                    raw_count_kind=type(count_expr).__name__,
+                    elem_steps=elem_steps,
+                    elem_var_expr="elem",
+                    offset_expr=offset_expr,
+                ),
+            ]
+
+        case NamedType(target=Decl() as target):
+            _, named_steps = _named_type_steps(
+                target_expr, field_name, target, module_name, formatter, offset_expr
+            )
+            return named_steps
+
+        case _:
+            raise ValueError(f"Unsupported field type {type(type_ref).__name__} for '{field_name}'")
+
+
+def _alternative_steps(
+    alt: Ref | None,
+    target_expr: str,
+    field_name: str,
+    module_name: str,
+    formatter: NameFormatter,
+    offset_expr: str,
+) -> list[Step]:
+    if alt is None or not isinstance(alt.target, Decl):
+        return []
+    _, steps = _named_type_steps(target_expr, field_name, alt.target, module_name, formatter, offset_expr)
+    return steps
+
+
+def _build_switch_step(
+    switch: Switch,
+    target_expr: str,
+    field_name: str,
+    module_name: str,
+    formatter: NameFormatter,
+    analysis: AnalysisContext | None,
+    emitter: ExprEmitter | None,
+    ctx: ExprContext,
+    offset_expr: str,
+) -> SwitchStep:
+    cases: list[StepSwitchCase] = []
+    for case in switch.cases:
+        c_int = _const_int(case.value, analysis)
+        if c_int is None:
+            raise ValueError(f"Switch case value for '{field_name}' must be a constant integer")
+        cases.append(
+            StepSwitchCase(
+                c_case_expr=str(c_int),
+                raw_case_kind=type(case.value).__name__,
+                steps=_alternative_steps(
+                    case.alternative, target_expr, field_name, module_name, formatter, offset_expr
+                ),
+            )
+        )
+    default_steps = _alternative_steps(
+        switch.default, target_expr, field_name, module_name, formatter, offset_expr
+    )
+    selector_c = _emit_expr(emitter, switch.discriminant, ctx)
+    return SwitchStep(
+        field_name=field_name,
+        c_selector_expr=selector_c,
+        raw_selector_kind=type(switch.discriminant).__name__,
+        cases=cases,
+        default_steps=default_steps,
+        offset_expr=offset_expr,
+    )
+
+
+def _build_checksum_step(
+    checksum: Checksum,
+    field_name: str,
+    offset_expr: str,
+    analysis: AnalysisContext | None = None,
+) -> ChecksumStep:
+    length_expr: str | None = None
+    effective_offset = offset_expr
+
+    if analysis is not None and checksum.covers:
+        offsets: list[int] = []
+        ends: list[int] = []
+        for ref in checksum.covers:
+            target = ref.target
+            if isinstance(target, Field):
+                fl = analysis.layout.field_layout(target)
+                if fl is not None and fl.offset is not None and fl.size is not None:
+                    offsets.append(fl.offset)
+                    ends.append(fl.offset + fl.size)
+        if offsets and ends:
+            start = min(offsets)
+            effective_offset = str(start)
+            length_expr = str(max(ends) - start)
+
+    return ChecksumStep(
+        field_name=field_name,
+        offset_expr=effective_offset,
+        length_expr=length_expr,
+        expected_expr=None,
+        raw_spec_kind=checksum.algorithm,
+    )
 
 
 def _build_field_steps(
     member: Field,
     decl_endian: Endian | None,
     module_name: str,
-    analysis: AnalysisContext | None = None,
+    formatter: NameFormatter,
+    analysis: AnalysisContext | None,
+    emitter: ExprEmitter | None,
+    base_ctx: ExprContext,
 ) -> list[Step]:
     target = f"out->{member.name}"
     offset_expr = _field_offset_expr(member, analysis)
-    steps: list[Step] = []
-
-    match member.type:
-        case IntType(kind=kind):
-            eff_endian = member.endian if member.endian is not None else decl_endian
-            c_field_type = _INT_KIND_TO_C.get(kind, "uint8_t")
-            steps.append(
-                ReadIntStep(
-                    field_name=member.name,
-                    c_target_expr=target,
-                    cursor_helper=_cursor_helper_for(kind, eff_endian),
-                    c_field_type=c_field_type,
-                    offset_expr=offset_expr,
-                )
-            )
-            expected_val = _const_int(member.expect, analysis)
-            if expected_val is not None:
-                steps.append(
-                    CheckExpectIntStep(
-                        field_name=member.name,
-                        actual_expr=target,
-                        expected_literal=str(expected_val),
-                        offset_expr=offset_expr,
-                    )
-                )
-
-        case BytesType() as btype:
-            raw_len = getattr(btype, "length", None) or getattr(btype, "size", None)
-            const_len = _const_int(raw_len, analysis)
-            steps.append(
-                InitVecStep(
-                    field_name=member.name,
-                    vec_expr=target,
-                    elem_size_expr="sizeof(uint8_t)",
-                    reserve_expr=str(const_len) if const_len is not None and const_len >= 0 else None,
-                )
-            )
-            steps.append(
-                ReadBytesStep(
-                    field_name=member.name,
-                    vec_expr=target,
-                    length_expr=str(const_len) if const_len is not None and const_len >= 0 else None,
-                    raw_length_kind=type(raw_len).__name__ if raw_len is not None else "None",
-                    offset_expr=offset_expr,
-                )
-            )
-
-        case ArrayType() as atype:
-            elem_type = (
-                getattr(atype, "element", None)
-                or getattr(atype, "elem_type", None)
-                or getattr(atype, "item_type", None)
-            )
-            raw_count = (
-                getattr(atype, "count", None)
-                or getattr(atype, "length", None)
-                or getattr(atype, "size", None)
-            )
-            const_count = _const_int(raw_count, analysis)
-            elem_c_type, elem_steps = (
-                _build_elem_steps(elem_type, member.endian or decl_endian)
-                if isinstance(elem_type, TypeRef)
-                else ("uint8_t", [])
-            )
-            steps.append(
-                InitVecStep(
-                    field_name=member.name,
-                    vec_expr=target,
-                    elem_size_expr=f"sizeof({elem_c_type})",
-                    reserve_expr=str(const_count) if const_count is not None and const_count >= 0 else None,
-                )
-            )
-            steps.append(
-                ReadArrayStep(
-                    field_name=member.name,
-                    vec_expr=target,
-                    elem_c_type=elem_c_type,
-                    count_expr=str(const_count) if const_count is not None and const_count >= 0 else None,
-                    raw_count_kind=type(raw_count).__name__ if raw_count is not None else "None",
-                    elem_steps=elem_steps,
-                    elem_var_expr="elem",
-                    offset_expr=offset_expr,
-                )
-            )
-
-        case _:
-            return []
+    steps = _build_type_read_steps(
+        target_expr=target,
+        field_name=member.name,
+        type_ref=member.type,
+        decl_endian=decl_endian,
+        member_endian=member.endian,
+        expect_expr=member.expect,
+        module_name=module_name,
+        formatter=formatter,
+        analysis=analysis,
+        emitter=emitter,
+        ctx=base_ctx,
+        offset_expr=offset_expr,
+        repeat=member.repeat,
+    )
+    if not steps:
+        return []
 
     if member.where is not None:
+        where_ctx = ExprContext(
+            module_name=base_ctx.module_name,
+            enclosing_decl=base_ctx.enclosing_decl,
+            field_base=base_ctx.field_base,
+            value_expr=target,
+            last_expr=base_ctx.last_expr,
+            remaining_expr=base_ctx.remaining_expr,
+            local_bindings=base_ctx.local_bindings,
+            pointer_exprs=base_ctx.pointer_exprs,
+            layout_call_expr=base_ctx.layout_call_expr,
+            runtime_call_expr=base_ctx.runtime_call_expr,
+        )
         steps.append(
             CheckWhereStep(
                 field_name=member.name,
-                c_cond_expr=None,
+                c_cond_expr=_emit_expr(emitter, member.where, where_ctx),
                 raw_cond_kind=type(member.where).__name__,
                 offset_expr=offset_expr,
             )
         )
 
     if member.switch is not None:
-        raw_selector = (
-            getattr(member.switch, "expr", None) or getattr(member.switch, "selector", None) or member.switch
-        )
-        raw_cases = getattr(member.switch, "cases", None) or []
-        raw_default = getattr(member.switch, "default", None)
-        cases: list[SwitchCase] = []
-        for c in raw_cases:
-            c_val = getattr(c, "value", None) or getattr(c, "expr", None)
-            c_int = _const_int(c_val, analysis)
-            cases.append(
-                SwitchCase(
-                    c_case_expr=str(c_int) if c_int is not None else None,
-                    raw_case_kind=type(c_val).__name__ if c_val is not None else type(c).__name__,
-                    steps=[],
-                )
-            )
-        default_steps: list[Step] = []
-        if raw_default is not None:
-            default_steps = []
         steps.append(
-            SwitchStep(
-                field_name=member.name,
-                c_selector_expr=None,
-                raw_selector_kind=type(raw_selector).__name__,
-                cases=cases,
-                default_steps=default_steps,
-                offset_expr=offset_expr,
+            _build_switch_step(
+                member.switch,
+                target,
+                member.name,
+                module_name,
+                formatter,
+                analysis,
+                emitter,
+                base_ctx,
+                offset_expr,
             )
         )
 
     if member.checksum is not None:
-        cs = member.checksum
-        cs_offset = _const_int(getattr(cs, "offset", None), analysis)
-        cs_length = _const_int(getattr(cs, "length", None), analysis)
-        cs_expected = _const_int(getattr(cs, "expected", None) or getattr(cs, "value", None), analysis)
         steps.append(
-            ChecksumStep(
-                field_name=member.name,
-                offset_expr=str(cs_offset) if cs_offset is not None else "0",
-                length_expr=str(cs_length) if cs_length is not None else None,
-                expected_expr=str(cs_expected) if cs_expected is not None else None,
-                raw_spec_kind=type(cs).__name__,
+            _build_checksum_step(
+                member.checksum,
+                target,
+                offset_expr,
+                analysis,
             )
         )
-
     return steps
+
+
+def _build_member_step(
+    idx: int,
+    member: Field | Padding,
+    decl_endian: Endian | None,
+    module_name: str,
+    formatter: NameFormatter,
+    analysis: AnalysisContext | None,
+    emitter: ExprEmitter | None,
+    base_ctx: ExprContext,
+) -> list[Step]:
+    if isinstance(member, Padding):
+        pad_len = _const_int(member.size, analysis)
+        if pad_len is None or pad_len < 0:
+            raise ValueError(f"Padding 'pad_{idx}' has invalid or non-constant size")
+        body_steps: list[Step] = [
+            SkipPaddingStep(
+                pad_name=f"pad_{idx}",
+                length_expr=str(pad_len),
+                raw_size_kind=type(member.size).__name__,
+            )
+        ]
+        cond_expr = member.condition
+        field_name = f"pad_{idx}"
+    else:
+        body_steps = _build_field_steps(
+            member, decl_endian, module_name, formatter, analysis, emitter, base_ctx
+        )
+        if not body_steps:
+            return []
+        cond_expr = member.condition
+        field_name = member.name
+
+    if cond_expr is not None:
+        return [
+            ConditionGuardStep(
+                field_name=field_name,
+                c_condition_expr=_emit_expr(emitter, cond_expr, base_ctx),
+                raw_cond_kind=type(cond_expr).__name__,
+                body_steps=body_steps,
+            )
+        ]
+    return body_steps
+
+
+def _build_validation_steps(
+    validations: Sequence[Expr],
+    emitter: ExprEmitter | None,
+    base_ctx: ExprContext,
+) -> list[CheckValidateStep]:
+    return [
+        CheckValidateStep(
+            name=f"validation_{idx}",
+            c_cond_expr=_emit_expr(emitter, expr, base_ctx),
+            raw_cond_kind=type(expr).__name__,
+            offset_expr="cursor.pos",
+        )
+        for idx, expr in enumerate(validations)
+    ]
 
 
 def build_parse_module_view(
@@ -559,55 +905,35 @@ def build_parse_function_view(
 ) -> ParseFunctionView:
     fmt = formatter or NameFormatter()
     struct_c_type = fmt.type_name("format", module_name, decl.name)
+    free_fn_name = fmt.free_fn_name(struct_c_type)
     fn_name = fmt.parse_fn_name(decl.name)
+
+    emitter = ExprEmitter(analysis.semantics, fmt, layout=analysis.layout) if analysis is not None else None
+    layout_resolvers = _make_layout_resolvers(decl, struct_c_type, module_name, fmt, analysis)
+
+    def _layout_call(call: Call, fn: Function, ctx: ExprContext) -> str:
+        resolver = layout_resolvers.get(fn.phase)
+        if resolver is None:
+            raise EmitError(call, f"no layout resolver for phase {fn.phase}")
+        result = resolver(call, fn, ctx)
+        if result is None:
+            raise EmitError(call, f"layout resolver returned None for '{call.function}'")
+        return result
+
+    base_ctx = ExprContext(
+        module_name=module_name,
+        enclosing_decl=decl,
+        field_base="out",
+        layout_call_expr=_layout_call if analysis is not None and FUNCTIONS else None,
+    )
+
     steps: list[Step] = []
-
     for idx, member in enumerate(decl.members):
-        match member:
-            case Padding():
-                pad_name = f"pad_{idx}"
-                pad_len = _const_int(member.size, analysis)
-                if pad_len is not None and pad_len >= 0:
-                    steps.append(
-                        SkipPaddingStep(
-                            pad_name=pad_name,
-                            length_expr=str(pad_len),
-                            raw_size_kind=type(member.size).__name__,
-                        )
-                    )
-                else:
-                    continue
-
-            case Field():
-                field_steps = _build_field_steps(member, decl.endian, module_name, analysis)
-                if not field_steps:
-                    continue
-
-                if member.condition is not None:
-                    steps.append(
-                        ConditionGuardStep(
-                            field_name=member.name,
-                            c_condition_expr=None,
-                            raw_cond_kind=type(member.condition).__name__,
-                            body_steps=field_steps,
-                        )
-                    )
-                else:
-                    steps.extend(field_steps)
-
-            case _:
-                continue
-
-    for v_idx, validation in enumerate(decl.validations):
-        cond_expr = getattr(validation, "expr", None) or getattr(validation, "condition", None) or validation
-        steps.append(
-            CheckValidateStep(
-                name=f"validation_{v_idx}",
-                c_cond_expr=None,
-                raw_cond_kind=type(cond_expr).__name__,
-                offset_expr="cursor.pos",
-            )
+        steps.extend(
+            _build_member_step(idx, member, decl.endian, module_name, fmt, analysis, emitter, base_ctx)
         )
+    steps.extend(_build_validation_steps(decl.validations, emitter, base_ctx))
+    steps.append(CleanupStep(free_fn_name=free_fn_name))
 
     return ParseFunctionView(
         fn_name=fn_name,

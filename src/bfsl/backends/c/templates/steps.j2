@@ -24,8 +24,19 @@
 {% macro check_expect_int(step) %}
 {
     if ({{ step.actual_expr }} != ({{ step.expected_literal }})) {
-        bfsl_diag_set(diag, BFSL_ERR_EXPECT_MISMATCH, {{ step.offset_expr }}, "{{ step.field_name }}", "unexpected value");
-        return BFSL_ERR_EXPECT_MISMATCH;
+        st = BFSL_ERR_EXPECT_MISMATCH;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "unexpected value");
+        goto cleanup;
+    }
+}
+{%- endmacro %}
+
+{% macro check_expect_bytes(step) %}
+{
+    if (!bfsl_bytes_equals(&({{ step.vec_expr }}), {{ step.expected_expr }}, {{ step.expected_len }})) {
+        st = BFSL_ERR_EXPECT_MISMATCH;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "unexpected bytes");
+        goto cleanup;
     }
 }
 {%- endmacro %}
@@ -34,12 +45,10 @@
 {% if step.length_expr is not none %}
 {
     st = bfsl_cursor_skip(&cursor, {{ step.length_expr }});
-    {{ m.check_status("st", "cursor.pos", step.pad_name, '"failed to skip padding"') | indent(4) }}
+    {{ m.check_status("st", step.offset_expr if step.offset_expr is defined else "cursor.pos", step.pad_name, '"failed to skip padding"') | indent(4) }}
 }
 {%- else %}
-{
-    /* Dynamic padding '{{ step.pad_name }}' ({{ step.raw_size_kind }}): skipped until expression evaluation */
-}
+#error "Missing length expression for padding '{{ step.pad_name }}'"
 {%- endif %}
 {%- endmacro %}
 
@@ -49,10 +58,7 @@ if ({{ step.c_condition_expr }}) {
     {{ render_steps(step.body_steps) | indent(4) }}
 }
 {%- else %}
-{
-    /* Condition for '{{ step.field_name }}' ({{ step.raw_cond_kind }}): guarded block */
-    {{ render_steps(step.body_steps) | indent(4) }}
-}
+#error "Missing condition expression for field '{{ step.field_name }}'"
 {%- endif %}
 {%- endmacro %}
 
@@ -66,6 +72,15 @@ if ({{ step.c_condition_expr }}) {
 }
 {%- endmacro %}
 
+{% macro read_fixed_bytes(step) %}
+{% if step.length > 0 %}
+{
+    st = bfsl_cursor_read_bytes(&cursor, {{ step.target_expr }}, (uint64_t){{ step.length }}u);
+    {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read fixed bytes"') | indent(4) }}
+}
+{%- endif %}
+{%- endmacro %}
+
 {% macro read_bytes(step) %}
 {% if step.length_expr is not none %}
 {
@@ -77,9 +92,7 @@ if ({{ step.c_condition_expr }}) {
     {{ step.vec_expr }}.count = (size_t)len;
 }
 {%- else %}
-{
-    /* Dynamic byte length for '{{ step.field_name }}' ({{ step.raw_length_kind }}): pending expression translation */
-}
+#error "Missing dynamic length expression for bytes field '{{ step.field_name }}'"
 {%- endif %}
 {%- endmacro %}
 
@@ -87,15 +100,27 @@ if ({{ step.c_condition_expr }}) {
 {% if step.c_cond_expr is not none %}
 {
     if (!({{ step.c_cond_expr }})) {
-        bfsl_diag_set(diag, BFSL_ERR_WHERE_FAILED, {{ step.offset_expr }}, "{{ step.field_name }}", "where constraint failed");
-        return BFSL_ERR_WHERE_FAILED;
+        st = BFSL_ERR_WHERE_FAILED;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "where constraint failed");
+        goto cleanup;
     }
 }
 {%- else %}
-{
-    /* Where constraint for '{{ step.field_name }}' ({{ step.raw_cond_kind }}): pending expression translation */
-}
+#error "Missing where condition expression for field '{{ step.field_name }}'"
 {%- endif %}
+{%- endmacro %}
+
+{% macro read_fixed_array(step) %}
+{
+    for (size_t i = 0; i < (size_t){{ step.count }}u; ++i) {
+        {{ step.elem_c_type }} {{ step.elem_var_expr }};
+        memset(&{{ step.elem_var_expr }}, 0, sizeof({{ step.elem_var_expr }}));
+{% if step.elem_steps %}
+        {{ render_steps(step.elem_steps) | indent(8) }}
+{% endif %}
+        {{ step.target_expr }}[i] = {{ step.elem_var_expr }};
+    }
+}
 {%- endmacro %}
 
 {% macro read_array(step) %}
@@ -114,16 +139,67 @@ if ({{ step.c_condition_expr }}) {
         {{ render_steps(step.elem_steps) | indent(8) }}
 {% endif %}
         if (!bfsl_vec_push(&{{ step.vec_expr }}, &{{ step.elem_var_expr }})) {
-            bfsl_diag_set(diag, BFSL_ERR_OUT_OF_MEMORY, cursor.pos, "{{ step.field_name }}", "failed to push array element");
-            return BFSL_ERR_OUT_OF_MEMORY;
+            st = BFSL_ERR_OUT_OF_MEMORY;
+            bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "failed to push array element");
+            goto cleanup;
         }
     }
 }
 {%- else %}
-{
-    /* Dynamic array count for '{{ step.field_name }}' ({{ step.raw_count_kind }}): pending expression translation */
-}
+#error "Missing dynamic count expression for array field '{{ step.field_name }}'"
 {%- endif %}
+{%- endmacro %}
+
+{% macro read_repeat_array(step) %}
+{
+    if ({{ step.vec_expr }}.elem_size == 0) {
+        bfsl_vec_init(&{{ step.vec_expr }}, sizeof({{ step.elem_c_type }}));
+    }
+{% if step.repeat_kind == "while" %}
+    while ({{ step.cond_expr }}) {
+        uint64_t pos_before = cursor.pos;
+        {{ step.elem_c_type }} {{ step.elem_var_expr }};
+        memset(&{{ step.elem_var_expr }}, 0, sizeof({{ step.elem_var_expr }}));
+{% if step.elem_steps %}
+        {{ render_steps(step.elem_steps) | indent(8) }}
+{% endif %}
+        if (cursor.pos <= pos_before) {
+            st = BFSL_ERR_SIZE_MISMATCH;
+            bfsl_diag_set(diag, st, cursor.pos, "{{ step.field_name }}", "repeated element consumed 0 bytes");
+            goto cleanup;
+        }
+        if (!bfsl_vec_push(&{{ step.vec_expr }}, &{{ step.elem_var_expr }})) {
+            st = BFSL_ERR_OUT_OF_MEMORY;
+            bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "failed to push array element");
+            goto cleanup;
+        }
+    }
+{% elif step.repeat_kind == "until" %}
+    for (;;) {
+        uint64_t pos_before = cursor.pos;
+        {{ step.elem_c_type }} {{ step.elem_var_expr }};
+        memset(&{{ step.elem_var_expr }}, 0, sizeof({{ step.elem_var_expr }}));
+{% if step.elem_steps %}
+        {{ render_steps(step.elem_steps) | indent(8) }}
+{% endif %}
+        if (cursor.pos <= pos_before) {
+            st = BFSL_ERR_SIZE_MISMATCH;
+            bfsl_diag_set(diag, st, cursor.pos, "{{ step.field_name }}", "repeated element consumed 0 bytes");
+            goto cleanup;
+        }
+        if (!bfsl_vec_push(&{{ step.vec_expr }}, &{{ step.elem_var_expr }})) {
+            st = BFSL_ERR_OUT_OF_MEMORY;
+            bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "failed to push array element");
+            goto cleanup;
+        }
+        if ({{ step.cond_expr }}) {
+            break;
+        }
+    }
+{% else %}
+#error "Unsupported repeat kind '{{ step.repeat_kind }}' for field '{{ step.field_name }}'"
+{% endif %}
+}
 {%- endmacro %}
 
 {% macro switch_block(step) %}
@@ -144,12 +220,16 @@ if ({{ step.c_condition_expr }}) {
     {{ "if (0) {}" if ns.first else "else" }} {
         {{ render_steps(step.default_steps) | indent(8) }}
     }
+    {%- else %}
+    {{ "if (0) {}" if ns.first else "else" }} {
+        st = BFSL_ERR_UNSUPPORTED_VARIANT;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "unsupported union variant");
+        goto cleanup;
+    }
     {%- endif %}
 }
 {%- else %}
-{
-    /* Switch for '{{ step.field_name }}' ({{ step.raw_selector_kind }}): pending selector translation */
-}
+#error "Missing selector expression for switch field '{{ step.field_name }}'"
 {%- endif %}
 {%- endmacro %}
 
@@ -160,14 +240,13 @@ if ({{ step.c_condition_expr }}) {
     st = bfsl_crc32_reader_range(reader, (uint64_t)({{ step.offset_expr }}), (uint64_t)({{ step.length_expr }}), &actual_crc);
     {{ m.check_status("st", step.offset_expr, step.field_name, '"failed to compute checksum"') | indent(4) }}
     if (actual_crc != (uint32_t)({{ step.expected_expr }})) {
-        bfsl_diag_set(diag, BFSL_ERR_CHECKSUM_MISMATCH, {{ step.offset_expr }}, "{{ step.field_name }}", "checksum mismatch");
-        return BFSL_ERR_CHECKSUM_MISMATCH;
+        st = BFSL_ERR_CHECKSUM_MISMATCH;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "checksum mismatch");
+        goto cleanup;
     }
 }
 {%- else %}
-{
-    /* Checksum for '{{ step.field_name }}' ({{ step.raw_spec_kind }}): pending range/expected expression */
-}
+#error "Missing range or expected expression for checksum field '{{ step.field_name }}'"
 {%- endif %}
 {%- endmacro %}
 
@@ -175,14 +254,13 @@ if ({{ step.c_condition_expr }}) {
 {% if step.c_cond_expr is not none %}
 {
     if (!({{ step.c_cond_expr }})) {
-        bfsl_diag_set(diag, BFSL_ERR_VALIDATE_FAILED, {{ step.offset_expr }}, "{{ step.name }}", "validation failed");
-        return BFSL_ERR_VALIDATE_FAILED;
+        st = BFSL_ERR_VALIDATE_FAILED;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.name }}", "validation failed");
+        goto cleanup;
     }
 }
 {%- else %}
-{
-    /* Validation '{{ step.name }}' ({{ step.raw_cond_kind }}): pending expression translation */
-}
+#error "Missing condition expression for validation '{{ step.name }}'"
 {%- endif %}
 {%- endmacro %}
 
@@ -207,18 +285,26 @@ cleanup:
 {{ read_composite(step) }}
 {%- elif step.kind == "check_expect_int" %}
 {{ check_expect_int(step) }}
+{%- elif step.kind == "check_expect_bytes" %}
+{{ check_expect_bytes(step) }}
 {%- elif step.kind == "skip_padding" %}
 {{ skip_padding(step) }}
 {%- elif step.kind == "condition_guard" %}
 {{ condition_guard(step) }}
 {%- elif step.kind == "init_vec" %}
 {{ init_vec(step) }}
+{%- elif step.kind == "read_fixed_bytes" %}
+{{ read_fixed_bytes(step) }}
 {%- elif step.kind == "read_bytes" %}
 {{ read_bytes(step) }}
 {%- elif step.kind == "check_where" %}
 {{ check_where(step) }}
+{%- elif step.kind == "read_fixed_array" %}
+{{ read_fixed_array(step) }}
 {%- elif step.kind == "read_array" %}
 {{ read_array(step) }}
+{%- elif step.kind == "read_repeat_array" %}
+{{ read_repeat_array(step) }}
 {%- elif step.kind == "switch" %}
 {{ switch_block(step) }}
 {%- elif step.kind == "checksum" %}
@@ -228,12 +314,14 @@ cleanup:
 {%- elif step.kind == "free_value" %}
 {{ free_value(step) }}
 {%- elif step.kind == "cleanup" %}
-{{ cleanup_block(step) }}
+{# Emitted as trailing cleanup label in parse.c.j2 #}
 {%- endif %}
 {%- endmacro %}
 
 {% macro render_steps(steps) %}
 {% for step in steps %}
+{% if step.kind != "cleanup" %}
 {{ render_step(step) }}{{ "\n\n" if not loop.last else "" }}
+{%- endif %}
 {%- endfor %}
 {%- endmacro %}

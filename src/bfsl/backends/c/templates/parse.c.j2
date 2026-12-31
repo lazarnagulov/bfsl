@@ -7,6 +7,67 @@
 {{ m.include_header(name ~ ".h", "quoted") }}
 #include <string.h>
 
+{% for bf in bitfields | default([]) %}
+bfsl_status {{ bf.read_fn_name }}(bfsl_cursor* cursor, {{ bf.c_type_name }}* out) {
+    if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+{% if bf.byte_size == 1 %}
+    return bfsl_cursor_read_u8(cursor, &out->raw);
+{% elif bf.byte_size == 2 %}
+    return {{ "bfsl_cursor_read_u16_be" if bf.declared_endian | default("big") == "big" else "bfsl_cursor_read_u16_le" }}(cursor, &out->raw);
+{% elif bf.byte_size == 4 %}
+    return {{ "bfsl_cursor_read_u32_be" if bf.declared_endian | default("big") == "big" else "bfsl_cursor_read_u32_le" }}(cursor, &out->raw);
+{% elif bf.byte_size == 8 %}
+    return {{ "bfsl_cursor_read_u64_be" if bf.declared_endian | default("big") == "big" else "bfsl_cursor_read_u64_le" }}(cursor, &out->raw);
+{% else %}
+    return bfsl_cursor_read_bytes(cursor, &out->raw, sizeof(out->raw));
+{% endif %}
+}
+
+{% endfor %}
+{% for u in unions | default([]) %}
+void {{ u.free_fn_name }}({{ u.c_type_name }}* value) {
+    (void)value;
+}
+
+bfsl_status {{ u.read_fn_name }}(bfsl_cursor* cursor, {{ u.c_type_name }}* out) {
+    if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+{% if u.byte_size is not none and u.byte_size > 0 %}
+    return bfsl_cursor_read_bytes(cursor, out, (uint64_t){{ u.byte_size }}u);
+{% else %}
+    return BFSL_OK;
+{% endif %}
+}
+
+{% endfor %}
+{% for comp in (structs | default([])) + (formats | default([])) %}
+void {{ comp.free_fn_name }}({{ comp.c_type_name }}* value) {
+    if (!value) return;
+{% for mem in comp.members %}
+{% if mem.kind != "padding" %}
+{% if mem.c_type == "bfsl_vec" %}
+    bfsl_vec_free(&value->{{ mem.c_name }}, NULL);
+{% elif mem.free_fn_name is defined and mem.free_fn_name %}
+    {{ mem.free_fn_name }}(&value->{{ mem.c_name }});
+{% endif %}
+{% endif %}
+{% endfor %}
+}
+
+{% if not comp.is_format %}
+bfsl_status {{ comp.read_fn_name }}(bfsl_cursor* cursor, {{ comp.c_type_name }}* out) {
+    if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+{% if comp.byte_size is not none and comp.byte_size > 0 %}
+    return bfsl_cursor_read_bytes(cursor, out, (uint64_t){{ comp.byte_size }}u);
+{% else %}
+    return BFSL_OK;
+{% endif %}
+}
+
+{% endif %}
+{% endfor %}
 {% for pf in parse_functions %}
 bfsl_status {{ pf.fn_name }}(bfsl_reader* reader, {{ pf.struct_c_type }}* out, bfsl_diag* diag) {
     if (!reader || !out) return BFSL_ERR_INVALID_ARGUMENT;
@@ -15,12 +76,22 @@ bfsl_status {{ pf.fn_name }}(bfsl_reader* reader, {{ pf.struct_c_type }}* out, b
 
     bfsl_cursor cursor;
     bfsl_status st = bfsl_cursor_init(&cursor, reader);
-    {{ m.check_status("st", "0", "", '"failed to initialize cursor"') | indent(4) }}
+    if (st != BFSL_OK) {
+        bfsl_diag_set(diag, st, 0, "", "failed to initialize cursor");
+        return st;
+    }
 {% if pf.steps %}
     {{ s.render_steps(pf.steps) | indent(4) }}
 {% endif %}
 
     return BFSL_OK;
+{% set cleanups = pf.steps | selectattr("kind", "equalto", "cleanup") | list %}
+{% if cleanups %}
+
+cleanup:
+    {{ cleanups[-1].free_fn_name }}(out);
+    return st;
+{% endif %}
 }
 {% if not loop.last %}
 
