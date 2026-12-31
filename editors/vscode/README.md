@@ -5,7 +5,7 @@ Two language servers work side by side:
 | | Provides |
 | --- | --- |
 | [textX-LS](https://github.com/textX/textX-LS) | highlighting, syntax errors and unknown type names |
-| BFSL language server (`src/bfsl/editor`) | completion, go to definition, find references, folding, outline |
+| BFSL language server (`src/bfsl/editor`) | semantic and layout errors, completion, go to definition, find references, folding, outline |
 
 ## Setup
 
@@ -35,7 +35,7 @@ To try the extension without installing it, run `npm install`, then `code --exte
 
 - While a document has errors, navigation does not work on the edited lines, and positions in the outline can be shifted.
 - Completion offers nothing below a syntax error, and in expressions it can offer names that do not fit.
-- Only the first error in a file is shown. `bfsl check` errors are not shown.
+- Only the first syntax error or unknown type name is shown, and semantic and layout errors appear after it is fixed.
 - Operators such as `=>` and `<=`, identifiers, hexadecimal literals and `$value` are not highlighted.
 
 ## Notes for developers

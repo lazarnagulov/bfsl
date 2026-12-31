@@ -204,7 +204,7 @@ enum MessageKind: u8 open {
 
 An open enum does not make an unknown value a known named variant. Instead, the parser preserves its raw integer value so that a program can inspect it, report it, skip or handle an associated payload, or pass it onward without losing information.
 
-The initial design should reject duplicate member names within an enum.
+The initial design should reject duplicate member names within an enum. Duplicate member values are rejected as well, so every decoded value has exactly one name, and every member value must fit the underlying type.
 
 ### 3.5. Unions and variant selection
 

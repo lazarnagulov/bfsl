@@ -5,9 +5,13 @@
 
 1. name resolution (:mod:`bfsl.analysis.resolve`),
 2. type checking (:mod:`bfsl.analysis.types`),
-3. constant evaluation (:mod:`bfsl.analysis.constants`).
+3. constant evaluation (:mod:`bfsl.analysis.constants`),
+4. semantic checks (:mod:`bfsl.analysis.checks`).
+
+Layout analysis (:mod:`bfsl.analysis.layout`) runs after these, when they reported no errors.
 """
 
+from bfsl.analysis.checks import check_semantics
 from bfsl.analysis.constants import evaluate_constants
 from bfsl.analysis.resolve import resolve
 from bfsl.analysis.semantics import Semantics, Value
@@ -20,6 +24,7 @@ def analyze(module: Module) -> Semantics:
     resolve(sema)
     check_types(sema)
     evaluate_constants(sema)
+    check_semantics(sema)
     return sema
 
 

@@ -65,21 +65,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def check(spec: str) -> int:
-    analysis = pipeline.analyze_file(spec)
-    _report(analysis.diagnostics)
-    if analysis.has_errors:
+    result = pipeline.check_file(spec)
+    _report(result.diagnostics)
+    if result.has_errors:
         return EXIT_ERRORS
-    print(f"{spec}: {_summary(analysis.diagnostics) or 'no problems found'}")
+    print(f"{spec}: {_summary(result.diagnostics) or 'no problems found'}")
     return EXIT_OK
 
 
 def generate(
     spec: str, target: str, output: Path | None, module_name: str | None, config: Path | None
 ) -> int:
-    analysis = pipeline.analyze_file(spec)
-    _report(analysis.diagnostics)
-    if analysis.has_errors:
-        print(f"{spec}: {_summary(analysis.diagnostics)}; no code generated", file=sys.stderr)
+    result = pipeline.check_file(spec)
+    _report(result.diagnostics)
+    if result.has_errors:
+        print(f"{spec}: {_summary(result.diagnostics)}; no code generated", file=sys.stderr)
         return EXIT_ERRORS
 
     overrides = {
@@ -89,7 +89,7 @@ def generate(
     }
     try:
         written = pipeline.generate(
-            analysis, DEFAULT_OUTPUT, target=target, spec_path=spec, config_path=config, overrides=overrides
+            result, DEFAULT_OUTPUT, target=target, spec_path=spec, config_path=config, overrides=overrides
         )
     except ConfigError as error:
         print(f"bfsl: error: {error}", file=sys.stderr)

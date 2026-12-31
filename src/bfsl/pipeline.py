@@ -30,8 +30,8 @@ from bfsl.ir import Module, SourceLocation, check_invariants
 
 
 @dataclass
-class Analysis:
-    """A specification after the analysis stages, with everything they found."""
+class Result:
+    """An analyzed specification. A step that did not run, because of earlier errors, is ``None``."""
 
     module: Module
     diagnostics: list[Diagnostic] = field(default_factory=list)
@@ -99,32 +99,32 @@ def load(path: str | Path) -> tuple[Module, list[Diagnostic]]:
 # --- analysis -------------------------------------------------------------------------------
 
 
-def analyze_module(module: Module, diagnostics: list[Diagnostic] | None = None) -> Analysis:
-    """Run the analysis stages on IR from a frontend, which already reported ``diagnostics``."""
-    result = Analysis(module, list(diagnostics or []))
-    if result.has_errors:
-        return result
-    result.diagnostics += check_invariants(module)
-    if result.has_errors:
-        return result
-    result.semantics = analyze(module)
-    result.diagnostics += result.semantics.diagnostics
-    if result.has_errors:
-        return result
-    result.layout = compute_layout(module, result.semantics)
-    result.diagnostics += result.layout.diagnostics
+def check_file(path: str | Path) -> Result:
+    """Load and analyze a specification file: a ``.bfsl`` document or a UML model (see :data:`FRONTENDS`)."""
+    return check_module(*load(path))
+
+
+def check_text(text: str, file: str | None = None) -> Result:
+    """Load and analyze the text of a ``.bfsl`` document, for example an editor buffer."""
+    translated = translate_text(text, file)
+    return check_module(translated.module, translated.diagnostics)
+
+
+def check_module(module: Module, diagnostics: list[Diagnostic] | None = None) -> Result:
+    """Analyze the IR from any frontend, where ``diagnostics`` are the problems the frontend found.
+
+    Every step needs a module without errors, so the first step that finds some is the last.
+    """
+    result = Result(module, list(diagnostics or []))
+    if not result.has_errors:
+        result.diagnostics += check_invariants(module)
+    if not result.has_errors:
+        result.semantics = analyze(module)
+        result.diagnostics += result.semantics.diagnostics
+    if result.semantics and not result.has_errors:
+        result.layout = compute_layout(module, result.semantics)
+        result.diagnostics += result.layout.diagnostics
     return result
-
-
-def analyze_file(path: str | Path) -> Analysis:
-    """Load a specification file and analyze it."""
-    return analyze_module(*load(path))
-
-
-def analyze_text(text: str, file: str | None = None) -> Analysis:
-    """Analyze the text of a ``.bfsl`` document, for example an editor buffer."""
-    result = translate_text(text, file=file)
-    return analyze_module(result.module, result.diagnostics)
 
 
 # --- code generation ------------------------------------------------------------------------
@@ -143,7 +143,7 @@ BACKENDS: dict[str, Callable[[AnalysisContext], Backend]] = {"c": _c_backend}
 
 
 def generate(
-    analysis: Analysis,
+    result: Result,
     output_dir: str | Path,
     *,
     target: str = "c",
@@ -159,12 +159,12 @@ def generate(
     ``overrides``. Raises :class:`PipelineError` if the specification has errors, and
     :class:`~bfsl.config.ConfigError` for invalid settings.
     """
-    if analysis.has_errors:
-        raise PipelineError([d for d in analysis.diagnostics if d.severity is Severity.ERROR])
+    if result.has_errors:
+        raise PipelineError([d for d in result.diagnostics if d.severity is Severity.ERROR])
     factory = BACKENDS.get(target)
     if factory is None:
         raise ValueError(f"unknown target '{target}' (supported: {', '.join(sorted(BACKENDS))})")
-    backend = factory(analysis.context())
+    backend = factory(result.context())
     loaded = load_settings(
         backend.settings_cls,
         start_dir=Path(spec_path).parent if spec_path is not None else None,
@@ -172,7 +172,7 @@ def generate(
         overrides=overrides,
         override_source="<command line>",
     )
-    backend.generate(analysis.module, loaded.settings, Path(output_dir))
+    backend.generate(result.module, loaded.settings, Path(output_dir))
     return getattr(loaded.settings, "output_dir", None) or Path(output_dir)
 
 
@@ -183,16 +183,16 @@ def generate_file(
     target: str = "c",
     config_path: str | Path | None = None,
     overrides: Mapping[str, Any] | None = None,
-) -> Analysis:
+) -> Result:
     """Load, analyze and generate code for a specification file. Raises :class:`PipelineError`
-    if it has errors. Returns the analysis, whose diagnostics may include warnings."""
-    analysis = analyze_file(path)
+    if it has errors. Returns the result, whose diagnostics may include warnings."""
+    result = check_file(path)
     generate(
-        analysis,
+        result,
         output_dir,
         target=target,
         spec_path=path,
         config_path=config_path,
         overrides=overrides,
     )
-    return analysis
+    return result
