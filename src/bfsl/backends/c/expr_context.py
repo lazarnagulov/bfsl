@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 from bfsl.analysis.functions import Function, Phase
 from bfsl.analysis.semantics import Value
@@ -39,6 +39,18 @@ class BitfieldBinding:
     getter_fn_name: str
     local_var: str
     c_type: str = "uint64_t"
+
+    @classmethod
+    def from_access(cls, bf_field: Field, member_name: str, bf_c_type: str, c_type: str) -> Self:
+        return cls(
+            key=f"{bf_field.name}.{member_name}",
+            field_name=bf_field.name,
+            member_name=member_name,
+            bf_c_type=bf_c_type,
+            getter_fn_name=f"{bf_c_type}_get_{member_name}",
+            local_var=f"_bf_{bf_field.name}_{member_name}",
+            c_type=c_type,
+        )
 
 
 def decl_kind_tag(target: Decl) -> str | None:
@@ -225,14 +237,12 @@ def bind_bitfield_accesses(
         if access_node in bindings:
             continue
         bf_c_type = formatter.type_name("bitfield", module_name, bf_decl.name)
-        getter_fn_name = f"{bf_c_type}_get_{member_name}"
-        local_var = f"_bf_{bf_field.name}_{member_name}"
 
         c_type = "uint64_t"
         if analysis is not None:
             bf_layout = analysis.layout.bitfields.get(bf_decl)
             if bf_layout is not None:
-                for bf_mem, _m_layout in bf_layout.members.items():
+                for bf_mem, _ in bf_layout.members.items():
                     if bf_mem.name == member_name:
                         w = const_int(bf_mem.width, analysis)
                         if w is not None and w > 0:
@@ -243,29 +253,9 @@ def bind_bitfield_accesses(
                             )
                         break
 
-        bindings[access_node] = local_var
-        extracted.append(
-            BitfieldBinding(
-                key=f"{bf_field.name}.{member_name}",
-                field_name=bf_field.name,
-                member_name=member_name,
-                bf_c_type=bf_c_type,
-                getter_fn_name=getter_fn_name,
-                local_var=local_var,
-                c_type=c_type,
-            )
-        )
+        binding = BitfieldBinding.from_access(bf_field, member_name, bf_c_type, c_type)
+        bindings[access_node] = binding.local_var
+        extracted.append(binding)
 
-    bound_ctx = ExprContext(
-        module_name=base_ctx.module_name,
-        enclosing_decl=base_ctx.enclosing_decl,
-        field_base=base_ctx.field_base,
-        value_expr=base_ctx.value_expr,
-        last_expr=base_ctx.last_expr,
-        remaining_expr=base_ctx.remaining_expr,
-        local_bindings=bindings,
-        pointer_exprs=base_ctx.pointer_exprs,
-        layout_call_expr=base_ctx.layout_call_expr,
-        runtime_call_expr=base_ctx.runtime_call_expr,
-    )
+    bound_ctx = base_ctx.with_local_bindings(bindings)
     return bound_ctx, extracted

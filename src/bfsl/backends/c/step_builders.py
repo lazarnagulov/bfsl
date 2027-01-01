@@ -55,6 +55,7 @@ from bfsl.ir.nodes import (
     Padding,
     Ref,
     Repeat,
+    StructDecl,
     Switch,
     TypeRef,
 )
@@ -106,21 +107,10 @@ def _named_type_steps(
         return c_type, []
     read_fn = formatter.read_fn_name(kind_tag, module_name, target.name)
     if isinstance(target, BitfieldDecl):
-        return c_type, [
-            ReadBitfieldStep(
-                field_name=field_name,
-                c_target_expr=target_expr,
-                read_fn_name=read_fn,
-                offset_expr=offset_expr,
-            )
-        ]
+        return c_type, [ReadBitfieldStep.from_target(field_name, target_expr, read_fn, offset_expr)]
     return c_type, [
-        ReadCompositeStep(
-            field_name=field_name,
-            c_target_expr=target_expr,
-            read_fn_name=read_fn,
-            free_fn_name=formatter.free_fn_name(c_type),
-            offset_expr=offset_expr,
+        ReadCompositeStep.from_target(
+            field_name, target_expr, read_fn, formatter.free_fn_name(c_type), offset_expr
         )
     ]
 
@@ -134,14 +124,7 @@ def _build_elem_steps(
     match elem_type:
         case IntType(kind=kind):
             elem_c_type = _INT_KIND_TO_C.get(kind, "uint8_t")
-            return elem_c_type, [
-                ReadIntStep(
-                    field_name="elem",
-                    c_target_expr="elem",
-                    cursor_helper=_cursor_helper_for(kind, decl_endian),
-                    offset_expr="cursor.pos",
-                )
-            ]
+            return elem_c_type, [ReadIntStep.for_element(_cursor_helper_for(kind, decl_endian))]
         case NamedType(target=Decl() as target):
             return _named_type_steps("elem", "elem", target, module_name, formatter, "cursor.pos")
         case _:
@@ -167,51 +150,25 @@ def _build_type_read_steps(
         case IntType(kind=kind):
             eff_endian = member_endian if member_endian is not None else decl_endian
             steps: list[Step] = [
-                ReadIntStep(
-                    field_name=field_name,
-                    c_target_expr=target_expr,
-                    cursor_helper=_cursor_helper_for(kind, eff_endian),
-                    offset_expr=offset_expr,
+                ReadIntStep.from_target(
+                    field_name, target_expr, _cursor_helper_for(kind, eff_endian), offset_expr
                 )
             ]
             expected_val = const_int(expect_expr, analysis)
             if expected_val is not None:
                 steps.append(
-                    CheckExpectIntStep(
-                        field_name=field_name,
-                        actual_expr=target_expr,
-                        expected_literal=str(expected_val),
-                        offset_expr=offset_expr,
-                    )
+                    CheckExpectIntStep.from_value(field_name, target_expr, expected_val, offset_expr)
                 )
             return steps
 
         case BytesType(length=length_expr):
             const_len = const_int(length_expr, analysis)
             if const_len is not None and const_len >= 0:
-                return [
-                    ReadFixedBytesStep(
-                        field_name=field_name,
-                        target_expr=target_expr,
-                        length=const_len,
-                        offset_expr=offset_expr,
-                    )
-                ]
+                return [ReadFixedBytesStep.from_length(field_name, target_expr, const_len, offset_expr)]
             length_c = emit_length_expr(length_expr, analysis, emitter, ctx)
             return [
-                InitVecStep(
-                    field_name=field_name,
-                    vec_expr=target_expr,
-                    elem_size_expr="sizeof(uint8_t)",
-                    reserve_expr=None,
-                ),
-                ReadBytesStep(
-                    field_name=field_name,
-                    vec_expr=target_expr,
-                    length_expr=length_c,
-                    raw_length_kind=type(length_expr).__name__,
-                    offset_expr=offset_expr,
-                ),
+                InitVecStep.for_bytes(field_name, target_expr),
+                ReadBytesStep.from_length(field_name, target_expr, length_expr, length_c, offset_expr),
             ]
 
         case ArrayType(element=element, count=count_expr):
@@ -221,69 +178,28 @@ def _build_type_read_steps(
             const_count = const_int(count_expr, analysis)
             if const_count is not None and const_count > 0 and isinstance(element, (IntType, NamedType)):
                 return [
-                    ReadFixedArrayStep(
-                        field_name=field_name,
-                        target_expr=target_expr,
-                        elem_c_type=elem_c_type,
-                        count=const_count,
-                        elem_steps=elem_steps,
-                        elem_var_expr="elem",
-                        offset_expr=offset_expr,
+                    ReadFixedArrayStep.from_elements(
+                        field_name, target_expr, elem_c_type, const_count, elem_steps, offset_expr
                     )
                 ]
 
             if count_expr is None:
                 if repeat is None:
                     raise ValueError(f"Array field '{field_name}' has neither count nor repeat clause")
-                repeat_ctx = ExprContext(
-                    module_name=ctx.module_name,
-                    enclosing_decl=ctx.enclosing_decl,
-                    field_base=ctx.field_base,
-                    value_expr=ctx.value_expr,
-                    last_expr="elem",
-                    remaining_expr=ctx.remaining_expr,
-                    local_bindings=ctx.local_bindings,
-                    pointer_exprs=ctx.pointer_exprs | {"elem"},
-                    layout_call_expr=ctx.layout_call_expr,
-                    runtime_call_expr=ctx.runtime_call_expr,
-                )
+                repeat_ctx = ctx.for_element()
                 cond_c = emit_expr(emitter, repeat.condition, repeat_ctx)
                 return [
-                    InitVecStep(
-                        field_name=field_name,
-                        vec_expr=target_expr,
-                        elem_size_expr=f"sizeof({elem_c_type})",
-                        reserve_expr=None,
-                    ),
-                    ReadRepeatArrayStep(
-                        field_name=field_name,
-                        vec_expr=target_expr,
-                        elem_c_type=elem_c_type,
-                        repeat_kind=repeat.kind.value,
-                        cond_expr=cond_c,
-                        elem_steps=elem_steps,
-                        elem_var_expr="elem",
-                        offset_expr=offset_expr,
+                    InitVecStep.for_elements(field_name, target_expr, elem_c_type),
+                    ReadRepeatArrayStep.from_repeat(
+                        field_name, target_expr, elem_c_type, repeat, cond_c, elem_steps, offset_expr
                     ),
                 ]
 
             count_c = emit_length_expr(count_expr, analysis, emitter, ctx)
             return [
-                InitVecStep(
-                    field_name=field_name,
-                    vec_expr=target_expr,
-                    elem_size_expr=f"sizeof({elem_c_type})",
-                    reserve_expr=None,
-                ),
-                ReadArrayStep(
-                    field_name=field_name,
-                    vec_expr=target_expr,
-                    elem_c_type=elem_c_type,
-                    count_expr=count_c,
-                    raw_count_kind=type(count_expr).__name__,
-                    elem_steps=elem_steps,
-                    elem_var_expr="elem",
-                    offset_expr=offset_expr,
+                InitVecStep.for_elements(field_name, target_expr, elem_c_type),
+                ReadArrayStep.from_count(
+                    field_name, target_expr, elem_c_type, count_expr, count_c, elem_steps, offset_expr
                 ),
             ]
 
@@ -328,10 +244,10 @@ def _build_switch_step(
         if c_int is None:
             raise ValueError(f"Switch case value for '{field_name}' must be a constant integer")
         cases.append(
-            StepSwitchCase(
-                c_case_expr=str(c_int),
-                raw_case_kind=type(case.value).__name__,
-                steps=_alternative_steps(
+            StepSwitchCase.from_value(
+                case.value,
+                c_int,
+                _alternative_steps(
                     case.alternative, target_expr, field_name, module_name, formatter, offset_expr
                 ),
             )
@@ -340,14 +256,7 @@ def _build_switch_step(
         switch.default, target_expr, field_name, module_name, formatter, offset_expr
     )
     selector_c = emit_expr(emitter, switch.discriminant, ctx)
-    return SwitchStep(
-        field_name=field_name,
-        c_selector_expr=selector_c,
-        raw_selector_kind=type(switch.discriminant).__name__,
-        cases=cases,
-        default_steps=default_steps,
-        offset_expr=offset_expr,
-    )
+    return SwitchStep.from_switch(switch, field_name, selector_c, cases, default_steps, offset_expr)
 
 
 def _build_checksum_step(
@@ -374,13 +283,7 @@ def _build_checksum_step(
             effective_offset = str(start)
             length_expr = str(max(ends) - start)
 
-    return ChecksumStep(
-        field_name=field_name,
-        offset_expr=effective_offset,
-        length_expr=length_expr,
-        expected_expr=None,
-        raw_spec_kind=checksum.algorithm,
-    )
+    return ChecksumStep.from_checksum(checksum, field_name, effective_offset, length_expr)
 
 
 def _build_field_steps(
@@ -394,15 +297,13 @@ def _build_field_steps(
 ) -> list[Step]:
     target = f"out->{member.name}"
     offset_expr = _field_offset_expr(member, analysis)
-    field_ctx, _ = bind_bitfield_accesses(
-        member.type.length
-        if isinstance(member.type, BytesType)
-        else (member.type.count if isinstance(member.type, ArrayType) else None),
-        base_ctx,
-        module_name,
-        formatter,
-        analysis,
-    )
+    size_expr: Expr | None = None
+    if isinstance(member.type, BytesType):
+        size_expr = member.type.length
+    elif isinstance(member.type, ArrayType):
+        size_expr = member.type.count
+
+    field_ctx, _ = bind_bitfield_accesses(size_expr, base_ctx, module_name, formatter, analysis)
     steps = _build_type_read_steps(
         target_expr=target,
         field_name=member.name,
@@ -422,25 +323,9 @@ def _build_field_steps(
         return []
 
     if member.where is not None:
-        where_ctx = ExprContext(
-            module_name=field_ctx.module_name,
-            enclosing_decl=field_ctx.enclosing_decl,
-            field_base=field_ctx.field_base,
-            value_expr=target,
-            last_expr=field_ctx.last_expr,
-            remaining_expr=field_ctx.remaining_expr,
-            local_bindings=field_ctx.local_bindings,
-            pointer_exprs=field_ctx.pointer_exprs,
-            layout_call_expr=field_ctx.layout_call_expr,
-            runtime_call_expr=field_ctx.runtime_call_expr,
-        )
+        where_ctx = field_ctx.with_value(target)
         steps.append(
-            CheckWhereStep(
-                field_name=member.name,
-                c_cond_expr=emit_expr(emitter, member.where, where_ctx),
-                raw_cond_kind=type(member.where).__name__,
-                offset_expr=offset_expr,
-            )
+            CheckWhereStep.from_field(member, emit_expr(emitter, member.where, where_ctx), offset_expr)
         )
 
     if member.switch is not None:
@@ -459,14 +344,7 @@ def _build_field_steps(
         )
 
     if member.checksum is not None:
-        steps.append(
-            _build_checksum_step(
-                member.checksum,
-                member.name,
-                offset_expr,
-                analysis,
-            )
-        )
+        steps.append(_build_checksum_step(member.checksum, member.name, offset_expr, analysis))
     return steps
 
 
@@ -484,13 +362,7 @@ def _build_member_step(
         pad_len = const_int(member.size, analysis)
         if pad_len is None or pad_len < 0:
             raise ValueError(f"Padding 'pad_{idx}' has invalid or non-constant size")
-        body_steps: list[Step] = [
-            SkipPaddingStep(
-                pad_name=f"pad_{idx}",
-                length_expr=str(pad_len),
-                raw_size_kind=type(member.size).__name__,
-            )
-        ]
+        body_steps: list[Step] = [SkipPaddingStep.from_padding(idx, member, pad_len)]
         cond_expr = member.condition
         field_name = f"pad_{idx}"
         eff_ctx = base_ctx
@@ -506,11 +378,8 @@ def _build_member_step(
 
     if cond_expr is not None:
         return [
-            ConditionGuardStep(
-                field_name=field_name,
-                c_condition_expr=emit_expr(emitter, cond_expr, eff_ctx),
-                raw_cond_kind=type(cond_expr).__name__,
-                body_steps=body_steps,
+            ConditionGuardStep.from_condition(
+                field_name, cond_expr, emit_expr(emitter, cond_expr, eff_ctx), body_steps
             )
         ]
     return body_steps
@@ -522,14 +391,58 @@ def _build_validation_steps(
     base_ctx: ExprContext,
 ) -> list[CheckValidateStep]:
     return [
-        CheckValidateStep(
-            name=f"validation_{idx}",
-            c_cond_expr=emit_expr(emitter, expr, base_ctx),
-            raw_cond_kind=type(expr).__name__,
-            offset_expr="cursor.pos",
-        )
+        CheckValidateStep.from_validation(idx, expr, emit_expr(emitter, expr, base_ctx))
         for idx, expr in enumerate(validations)
     ]
+
+
+def build_composite_steps(
+    decl: StructDecl | FormatDecl,
+    module_name: str,
+    analysis: AnalysisContext | None = None,
+    formatter: NameFormatter | None = None,
+    *,
+    include_validations: bool = True,
+    include_cleanup: bool = False,
+) -> list[Step]:
+    fmt = formatter or NameFormatter()
+    struct_c_type = fmt.type_name(
+        "format" if isinstance(decl, FormatDecl) else "struct",
+        module_name,
+        decl.name,
+    )
+    free_fn_name = fmt.free_fn_name(struct_c_type)
+    emitter = ExprEmitter(analysis.semantics, fmt, layout=analysis.layout) if analysis is not None else None
+    layout_resolvers = (
+        make_layout_resolvers(decl, struct_c_type, module_name, fmt, analysis)
+        if isinstance(decl, FormatDecl)
+        else {}
+    )
+
+    def _layout_call(call: Call, fn: Function, ctx: ExprContext) -> str:
+        resolver = layout_resolvers.get(fn.phase)
+        if resolver is None:
+            raise EmitError(call, f"no layout resolver for phase {fn.phase}")
+        return resolver(call, fn, ctx)
+
+    base_ctx = ExprContext(
+        module_name=module_name,
+        enclosing_decl=decl,
+        field_base="out",
+        layout_call_expr=_layout_call if analysis is not None and FUNCTIONS and layout_resolvers else None,
+    )
+
+    steps: list[Step] = []
+    for idx, member in enumerate(decl.members):
+        steps.extend(
+            _build_member_step(idx, member, decl.endian, module_name, fmt, analysis, emitter, base_ctx)
+        )
+    if include_validations:
+        validations = getattr(decl, "validations", ())
+        steps.extend(_build_validation_steps(validations, emitter, base_ctx))
+    if include_cleanup:
+        steps.append(CleanupStep(free_fn_name=free_fn_name))
+    return steps
 
 
 def build_parse_module_view(
@@ -553,36 +466,15 @@ def build_parse_function_view(
 ) -> ParseFunctionView:
     fmt = formatter or NameFormatter()
     struct_c_type = fmt.type_name("format", module_name, decl.name)
-    free_fn_name = fmt.free_fn_name(struct_c_type)
     fn_name = fmt.parse_fn_name(decl.name)
-
-    emitter = ExprEmitter(analysis.semantics, fmt, layout=analysis.layout) if analysis is not None else None
-    layout_resolvers = make_layout_resolvers(decl, struct_c_type, module_name, fmt, analysis)
-
-    def _layout_call(call: Call, fn: Function, ctx: ExprContext) -> str:
-        resolver = layout_resolvers.get(fn.phase)
-        if resolver is None:
-            raise EmitError(call, f"no layout resolver for phase {fn.phase}")
-        result = resolver(call, fn, ctx)
-        if result is None:
-            raise EmitError(call, f"layout resolver returned None for '{call.function}'")
-        return result
-
-    base_ctx = ExprContext(
-        module_name=module_name,
-        enclosing_decl=decl,
-        field_base="out",
-        layout_call_expr=_layout_call if analysis is not None and FUNCTIONS else None,
+    steps = build_composite_steps(
+        decl,
+        module_name,
+        analysis,
+        fmt,
+        include_validations=True,
+        include_cleanup=True,
     )
-
-    steps: list[Step] = []
-    for idx, member in enumerate(decl.members):
-        steps.extend(
-            _build_member_step(idx, member, decl.endian, module_name, fmt, analysis, emitter, base_ctx)
-        )
-    steps.extend(_build_validation_steps(decl.validations, emitter, base_ctx))
-    steps.append(CleanupStep(free_fn_name=free_fn_name))
-
     return ParseFunctionView(
         fn_name=fn_name,
         struct_c_type=struct_c_type,

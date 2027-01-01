@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
+from typing import Self
+
+from bfsl.ir.nodes import Checksum, Expr, Field, Padding, Repeat, Switch
 
 _step = dataclass(frozen=True)
 
@@ -27,6 +30,11 @@ class StepKind(enum.StrEnum):
     READ_REPEAT_ARRAY = "read_repeat_array"
 
 
+class RepeatKind(enum.StrEnum):
+    WHILE = "while"
+    UNTIL = "until"
+
+
 @_step
 class ReadIntStep:
     kind: StepKind = StepKind.READ_INT
@@ -34,6 +42,19 @@ class ReadIntStep:
     c_target_expr: str = ""
     cursor_helper: str = ""
     offset_expr: str = "cursor.pos"
+
+    @classmethod
+    def from_target(cls, field_name: str, target_expr: str, cursor_helper: str, offset_expr: str) -> Self:
+        return cls(
+            field_name=field_name,
+            c_target_expr=target_expr,
+            cursor_helper=cursor_helper,
+            offset_expr=offset_expr,
+        )
+
+    @classmethod
+    def for_element(cls, cursor_helper: str) -> Self:
+        return cls(field_name="elem", c_target_expr="elem", cursor_helper=cursor_helper)
 
 
 @_step
@@ -43,6 +64,15 @@ class ReadBitfieldStep:
     c_target_expr: str = ""
     read_fn_name: str = ""
     offset_expr: str = "cursor.pos"
+
+    @classmethod
+    def from_target(cls, field_name: str, target_expr: str, read_fn_name: str, offset_expr: str) -> Self:
+        return cls(
+            field_name=field_name,
+            c_target_expr=target_expr,
+            read_fn_name=read_fn_name,
+            offset_expr=offset_expr,
+        )
 
 
 @_step
@@ -54,6 +84,23 @@ class ReadCompositeStep:
     free_fn_name: str = ""
     offset_expr: str = "cursor.pos"
 
+    @classmethod
+    def from_target(
+        cls,
+        field_name: str,
+        target_expr: str,
+        read_fn_name: str,
+        free_fn_name: str,
+        offset_expr: str,
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            c_target_expr=target_expr,
+            read_fn_name=read_fn_name,
+            free_fn_name=free_fn_name,
+            offset_expr=offset_expr,
+        )
+
 
 @_step
 class CheckExpectIntStep:
@@ -63,6 +110,15 @@ class CheckExpectIntStep:
     expected_literal: str = ""
     offset_expr: str = "cursor.pos"
 
+    @classmethod
+    def from_value(cls, field_name: str, target_expr: str, expected_value: int, offset_expr: str) -> Self:
+        return cls(
+            field_name=field_name,
+            actual_expr=target_expr,
+            expected_literal=str(expected_value),
+            offset_expr=offset_expr,
+        )
+
 
 @_step
 class SkipPaddingStep:
@@ -70,6 +126,10 @@ class SkipPaddingStep:
     pad_name: str = ""
     length_expr: str | None = None
     raw_size_kind: str = ""
+
+    @classmethod
+    def from_padding(cls, idx: int, padding: Padding, pad_len: int) -> Self:
+        return cls(pad_name=f"pad_{idx}", length_expr=str(pad_len), raw_size_kind=type(padding.size).__name__)
 
 
 @_step
@@ -80,6 +140,21 @@ class ConditionGuardStep:
     raw_cond_kind: str = ""
     body_steps: list[Step] = field(default_factory=list)
 
+    @classmethod
+    def from_condition(
+        cls,
+        field_name: str,
+        condition: Expr,
+        c_condition_expr: str,
+        body_steps: list[Step],
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            c_condition_expr=c_condition_expr,
+            raw_cond_kind=type(condition).__name__,
+            body_steps=body_steps,
+        )
+
 
 @_step
 class InitVecStep:
@@ -88,6 +163,14 @@ class InitVecStep:
     vec_expr: str = ""
     elem_size_expr: str = "sizeof(uint8_t)"
     reserve_expr: str | None = None
+
+    @classmethod
+    def for_bytes(cls, field_name: str, vec_expr: str) -> Self:
+        return cls(field_name=field_name, vec_expr=vec_expr)
+
+    @classmethod
+    def for_elements(cls, field_name: str, vec_expr: str, elem_c_type: str) -> Self:
+        return cls(field_name=field_name, vec_expr=vec_expr, elem_size_expr=f"sizeof({elem_c_type})")
 
 
 @_step
@@ -99,6 +182,23 @@ class ReadBytesStep:
     raw_length_kind: str = ""
     offset_expr: str = "cursor.pos"
 
+    @classmethod
+    def from_length(
+        cls,
+        field_name: str,
+        vec_expr: str,
+        length: Expr,
+        length_expr: str,
+        offset_expr: str,
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            vec_expr=vec_expr,
+            length_expr=length_expr,
+            raw_length_kind=type(length).__name__,
+            offset_expr=offset_expr,
+        )
+
 
 @_step
 class CheckWhereStep:
@@ -107,6 +207,15 @@ class CheckWhereStep:
     c_cond_expr: str | None = None
     raw_cond_kind: str = ""
     offset_expr: str = "cursor.pos"
+
+    @classmethod
+    def from_field(cls, member: Field, c_cond_expr: str, offset_expr: str) -> Self:
+        return cls(
+            field_name=member.name,
+            c_cond_expr=c_cond_expr,
+            raw_cond_kind=type(member.where).__name__,
+            offset_expr=offset_expr,
+        )
 
 
 @_step
@@ -121,12 +230,37 @@ class ReadArrayStep:
     elem_var_expr: str = "elem"
     offset_expr: str = "cursor.pos"
 
+    @classmethod
+    def from_count(
+        cls,
+        field_name: str,
+        vec_expr: str,
+        elem_c_type: str,
+        count: Expr,
+        count_expr: str,
+        elem_steps: list[Step],
+        offset_expr: str,
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            vec_expr=vec_expr,
+            elem_c_type=elem_c_type,
+            count_expr=count_expr,
+            raw_count_kind=type(count).__name__,
+            elem_steps=elem_steps,
+            offset_expr=offset_expr,
+        )
+
 
 @dataclass(frozen=True)
 class SwitchCase:
     c_case_expr: str | None = None
     raw_case_kind: str = ""
     steps: list[Step] = field(default_factory=list)
+
+    @classmethod
+    def from_value(cls, value: Expr, case_value: int, steps: list[Step]) -> Self:
+        return cls(c_case_expr=str(case_value), raw_case_kind=type(value).__name__, steps=steps)
 
 
 @_step
@@ -139,6 +273,25 @@ class SwitchStep:
     default_steps: list[Step] = field(default_factory=list)
     offset_expr: str = "cursor.pos"
 
+    @classmethod
+    def from_switch(
+        cls,
+        switch: Switch,
+        field_name: str,
+        c_selector_expr: str,
+        cases: list[SwitchCase],
+        default_steps: list[Step],
+        offset_expr: str,
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            c_selector_expr=c_selector_expr,
+            raw_selector_kind=type(switch.discriminant).__name__,
+            cases=cases,
+            default_steps=default_steps,
+            offset_expr=offset_expr,
+        )
+
 
 @_step
 class ChecksumStep:
@@ -149,6 +302,21 @@ class ChecksumStep:
     expected_expr: str | None = None
     raw_spec_kind: str = ""
 
+    @classmethod
+    def from_checksum(
+        cls,
+        checksum: Checksum,
+        field_name: str,
+        offset_expr: str,
+        length_expr: str | None,
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            offset_expr=offset_expr,
+            length_expr=length_expr,
+            raw_spec_kind=checksum.algorithm,
+        )
+
 
 @_step
 class CheckValidateStep:
@@ -157,6 +325,10 @@ class CheckValidateStep:
     c_cond_expr: str | None = None
     raw_cond_kind: str = ""
     offset_expr: str = "cursor.pos"
+
+    @classmethod
+    def from_validation(cls, idx: int, expr: Expr, c_cond_expr: str) -> Self:
+        return cls(name=f"validation_{idx}", c_cond_expr=c_cond_expr, raw_cond_kind=type(expr).__name__)
 
 
 @_step
@@ -180,6 +352,10 @@ class ReadFixedBytesStep:
     length: int = 0
     offset_expr: str = "cursor.pos"
 
+    @classmethod
+    def from_length(cls, field_name: str, target_expr: str, length: int, offset_expr: str) -> Self:
+        return cls(field_name=field_name, target_expr=target_expr, length=length, offset_expr=offset_expr)
+
 
 @_step
 class ReadFixedArrayStep:
@@ -192,6 +368,25 @@ class ReadFixedArrayStep:
     elem_var_expr: str = "elem"
     offset_expr: str = "cursor.pos"
 
+    @classmethod
+    def from_elements(
+        cls,
+        field_name: str,
+        target_expr: str,
+        elem_c_type: str,
+        count: int,
+        elem_steps: list[Step],
+        offset_expr: str,
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            target_expr=target_expr,
+            elem_c_type=elem_c_type,
+            count=count,
+            elem_steps=elem_steps,
+            offset_expr=offset_expr,
+        )
+
 
 @_step
 class ReadRepeatArrayStep:
@@ -199,11 +394,32 @@ class ReadRepeatArrayStep:
     field_name: str = ""
     vec_expr: str = ""
     elem_c_type: str = "uint8_t"
-    repeat_kind: str = ""  # "while" | "until"
+    repeat_kind: RepeatKind | None = None
     cond_expr: str | None = None
     elem_steps: list[Step] = field(default_factory=list)
     elem_var_expr: str = "elem"
     offset_expr: str = "cursor.pos"
+
+    @classmethod
+    def from_repeat(
+        cls,
+        field_name: str,
+        vec_expr: str,
+        elem_c_type: str,
+        repeat: Repeat,
+        cond_expr: str,
+        elem_steps: list[Step],
+        offset_expr: str,
+    ) -> Self:
+        return cls(
+            field_name=field_name,
+            vec_expr=vec_expr,
+            elem_c_type=elem_c_type,
+            repeat_kind=RepeatKind(repeat.kind.value),
+            cond_expr=cond_expr,
+            elem_steps=elem_steps,
+            offset_expr=offset_expr,
+        )
 
 
 Step = (

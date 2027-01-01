@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Self
 
 from bfsl.analysis.functions import FUNCTIONS, Function, Phase
 from bfsl.analysis.layout import ModuleLayout
@@ -81,6 +82,15 @@ class ExprContext:
     pointer_exprs: frozenset[str] = frozenset({"out"})
     layout_call_expr: LayoutCallEmitter | None = None
     runtime_call_expr: RuntimeCallEmitter | None = None
+
+    def with_value(self, value_expr: str) -> Self:
+        return replace(self, value_expr=value_expr)
+
+    def with_local_bindings(self, local_bindings: dict[Node, str]) -> Self:
+        return replace(self, local_bindings=local_bindings)
+
+    def for_element(self) -> Self:
+        return replace(self, last_expr="elem", pointer_exprs=self.pointer_exprs | {"elem"})
 
 
 LayoutCallEmitter = Callable[[Call, Function, ExprContext], str]

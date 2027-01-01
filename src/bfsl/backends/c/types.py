@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from bfsl.analysis.layout import FieldLayout
 from bfsl.analysis.order import CyclicDependencyError, sort_by_value_dependencies
 from bfsl.backends import AnalysisContext
 from bfsl.backends.c.expr_context import const_int, const_int_expr
 from bfsl.backends.c.naming import NameFormatter
+from bfsl.backends.c.steps import Step
 from bfsl.backends.c.view_models import (
     BitfieldMemberView,
     BitfieldView,
@@ -40,6 +43,11 @@ from bfsl.ir.nodes import (
     UnionAlternative,
     UnionDecl,
 )
+
+CompositeStepsBuilder = Callable[
+    [StructDecl | FormatDecl, str, AnalysisContext | None, NameFormatter],
+    list[Step],
+]
 
 INT_KIND_TO_C: dict[IntKind, str] = {
     IntKind.U8: "uint8_t",
@@ -235,6 +243,7 @@ def _build_composite_view(
     kind: CompositeKind,
     formatter: NameFormatter,
     analysis: AnalysisContext | None = None,
+    steps_builder: CompositeStepsBuilder | None = None,
 ) -> CompositeView:
     base = formatter.type_name(kind.value, module_name, decl.name)
     comp_layout = analysis.layout.composites.get(decl) if analysis is not None else None
@@ -253,6 +262,7 @@ def _build_composite_view(
                 pad_size = const_int(item.size, analysis)
                 members.append(MemberView.from_padding(idx, pad_size))
 
+    steps = steps_builder(decl, module_name, analysis, formatter) if steps_builder is not None else []
     return CompositeView.from_decl(
         decl,
         kind,
@@ -263,6 +273,7 @@ def _build_composite_view(
         read_fn_name=formatter.read_fn_name(kind.value, module_name, decl.name),
         free_fn_name=formatter.free_fn_name(base),
         parse_fn_name=formatter.parse_fn_name(decl.name) if kind == CompositeKind.FORMAT else None,
+        steps=steps,
     )
 
 
@@ -286,11 +297,30 @@ def _build_union_view(
     return UnionView.from_decl(decl, byte_size, base, read_fn_name, alternatives)
 
 
+def _default_composite_steps_builder(
+    decl: StructDecl | FormatDecl,
+    module_name: str,
+    analysis: AnalysisContext | None,
+    formatter: NameFormatter,
+) -> list[Step]:
+    from .step_builders import build_composite_steps
+
+    return build_composite_steps(
+        decl,
+        module_name,
+        analysis,
+        formatter,
+        include_validations=True,
+        include_cleanup=False,
+    )
+
+
 def build_module_view(
     module: Module,
     module_name: str = "module",
     analysis: AnalysisContext | None = None,
     formatter: NameFormatter | None = None,
+    steps_builder: CompositeStepsBuilder | None = _default_composite_steps_builder,
 ) -> ModuleView:
     fmt = formatter or NameFormatter()
     upper_name = module_name.upper()
@@ -308,10 +338,14 @@ def build_module_view(
             case BitfieldDecl():
                 bitfields.append(_build_bitfield_view(decl, module_name, fmt, analysis))
             case StructDecl():
-                comp = _build_composite_view(decl, module_name, CompositeKind.STRUCT, fmt, analysis)
+                comp = _build_composite_view(
+                    decl, module_name, CompositeKind.STRUCT, fmt, analysis, steps_builder
+                )
                 type_entries.append((decl, TypeDefView(kind=TypeDefKind.STRUCT, view=comp)))
             case FormatDecl():
-                comp = _build_composite_view(decl, module_name, CompositeKind.FORMAT, fmt, analysis)
+                comp = _build_composite_view(
+                    decl, module_name, CompositeKind.FORMAT, fmt, analysis, steps_builder
+                )
                 type_entries.append((decl, TypeDefView(kind=TypeDefKind.FORMAT, view=comp)))
             case UnionDecl():
                 union = _build_union_view(decl, module_name, fmt, analysis)

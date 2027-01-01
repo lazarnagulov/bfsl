@@ -235,6 +235,7 @@ class CompositeView(View):
     declared_endian: str | None = None
     byte_size: int | None = None
     members: list[MemberView] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
     validation_count: int = 0
     assertion_count: int = 0
 
@@ -254,6 +255,7 @@ class CompositeView(View):
         read_fn_name: str | None = None,
         free_fn_name: str | None = None,
         parse_fn_name: str | None = None,
+        steps: list[Step] | None = None,
     ) -> Self:
         return cls(
             name=decl.name,
@@ -271,6 +273,7 @@ class CompositeView(View):
             members=members,
             validation_count=len(decl.validations),
             assertion_count=len(decl.assertions),
+            steps=steps if steps else [],
         )
 
 
@@ -301,6 +304,7 @@ class UnionView(View):
     free_fn_name: str
     byte_size: int | None = None
     alternatives: list[UnionAlternativeView] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
 
     @classmethod
     def from_decl(
