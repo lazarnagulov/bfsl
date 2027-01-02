@@ -6,7 +6,14 @@ from typing import Self
 
 from bfsl.analysis.functions import FUNCTIONS, Function, Phase
 from bfsl.analysis.layout import ModuleLayout
-from bfsl.analysis.semantics import ERROR, Semantics, Value
+from bfsl.analysis.semantics import (
+    BYTES,
+    ERROR,
+    BitfieldType,
+    Semantics,
+    UnionType,
+    Value,
+)
 from bfsl.backends.c.naming import NameFormatter
 from bfsl.ir import (
     Binary,
@@ -16,6 +23,7 @@ from bfsl.ir import (
     Builtin,
     BuiltinValue,
     BytesLiteral,
+    BytesType,
     Call,
     ConstDecl,
     Decl,
@@ -28,9 +36,9 @@ from bfsl.ir import (
     Name,
     Node,
     SelfRef,
+    TypeRef,
     Unary,
     UnaryOp,
-    UnionDecl,
 )
 
 _BINARY_C_OPS: dict[BinaryOp, str] = {
@@ -62,12 +70,43 @@ _UNARY_C_OPS: dict[UnaryOp, str] = {
 
 
 class EmitError(ValueError):
-    def __init__(self, expr: Expr, message: str) -> None:
+    def __init__(self, expr: Node, message: str) -> None:
         self.expr = expr
         self.message = message
         loc = getattr(expr, "loc", None)
         prefix = f"{loc}: " if loc is not None else ""
         super().__init__(f"{prefix}{type(expr).__name__}: {message}")
+
+
+@dataclass(frozen=True)
+class ByteOperand:
+    c_expr: str
+    length: int = 0
+    is_vec: bool = False
+
+    @classmethod
+    def from_constant(cls, data: bytes) -> Self:
+        literal = "((const uint8_t[]){" + ", ".join(f"0x{byte:02X}" for byte in data) + "})"
+        return cls(c_expr=literal if data else "NULL", length=len(data))
+
+    @classmethod
+    def from_storage(cls, c_expr: str, length: int | None) -> Self:
+        return cls(c_expr=c_expr, length=length or 0, is_vec=length is None)
+
+
+def bytes_equal_expr(left: ByteOperand, right: ByteOperand) -> str:
+    if right.is_vec and not left.is_vec:
+        left, right = right, left
+    if left.is_vec:
+        data, length = right.c_expr, str(right.length)
+        if right.is_vec:
+            data, length = f"({right.c_expr}).items", f"({right.c_expr}).count"
+        return f"bfsl_bytes_equals(&({left.c_expr}), {data}, {length})"
+    if left.length != right.length:
+        return "0"
+    if not left.length:
+        return "1"
+    return f"memcmp({left.c_expr}, {right.c_expr}, {left.length}) == 0"
 
 
 @dataclass(frozen=True)
@@ -77,20 +116,18 @@ class ExprContext:
     field_base: str = "out"
     value_expr: str | None = None
     last_expr: str | None = None
-    remaining_expr: str = "bfsl_cursor_remaining(&cursor)"
+    remaining_expr: str = "bfsl_cursor_remaining(cursor)"
     local_bindings: dict[Node, str] | None = None
     pointer_exprs: frozenset[str] = frozenset({"out"})
     layout_call_expr: LayoutCallEmitter | None = None
     runtime_call_expr: RuntimeCallEmitter | None = None
+    value_type: TypeRef | None = None
 
-    def with_value(self, value_expr: str) -> Self:
-        return replace(self, value_expr=value_expr)
-
-    def with_local_bindings(self, local_bindings: dict[Node, str]) -> Self:
-        return replace(self, local_bindings=local_bindings)
+    def with_value(self, value_expr: str, value_type: TypeRef | None = None) -> Self:
+        return replace(self, value_expr=value_expr, value_type=value_type)
 
     def for_element(self) -> Self:
-        return replace(self, last_expr="elem", pointer_exprs=self.pointer_exprs | {"elem"})
+        return replace(self, last_expr="elem")
 
 
 LayoutCallEmitter = Callable[[Call, Function, ExprContext], str]
@@ -180,14 +217,19 @@ class ExprEmitter:
 
         operand_type = self.semantics.types.get(expr.operand)
 
-        if isinstance(operand_type, BitfieldDecl) or isinstance(expr.target, BitfieldMember):
+        if isinstance(operand_type, BitfieldType) and isinstance(expr.target, BitfieldMember):
+            base_c = self.emit(expr.operand, ctx)
+            sep = "->" if base_c in ctx.pointer_exprs else "."
+            return self.bitfield_value(f"{base_c}{sep}raw", operand_type.decl, expr.target, expr)
+
+        if isinstance(operand_type, BitfieldType) or isinstance(expr.target, BitfieldMember):
             member_name = expr.target.name if isinstance(expr.target, BitfieldMember) else expr.member
             raise EmitError(
                 expr,
                 f"bitfield member '{member_name}' must be bound in local_bindings (getter extraction)",
             )
 
-        if isinstance(operand_type, UnionDecl):
+        if isinstance(operand_type, UnionType):
             member_name = expr.target.name if isinstance(expr.target, Decl) else expr.member
             raise EmitError(
                 expr,
@@ -200,6 +242,17 @@ class ExprEmitter:
         sep = "->" if is_ptr else "."
         return f"({base_c}{sep}{member_name})"
 
+    def bitfield_value(
+        self, raw_c: str, decl: BitfieldDecl, member: BitfieldMember, expr: Expr | None = None
+    ) -> str:
+        layout = self.layout.bitfields.get(decl) if self.layout is not None else None
+        bits = layout.members.get(member) if layout is not None else None
+        if bits is None:
+            raise EmitError(expr or member, f"no layout for bitfield member '{member.name}'")
+        c_type = "int32_t" if bits.width < 32 else "uint64_t"
+        mask = (1 << bits.width) - 1
+        return f"(({c_type})((((uint64_t)({raw_c})) >> {bits.bit_offset}u) & {mask:#x}ull))"
+
     def _unary(self, expr: Unary, ctx: ExprContext) -> str:
         op = _UNARY_C_OPS.get(expr.op)
         if op is None:
@@ -211,9 +264,28 @@ class ExprEmitter:
         op = _BINARY_C_OPS.get(expr.op)
         if op is None:
             raise EmitError(expr, f"unsupported binary operator {expr.op!r}")
+        if expr.op in (BinaryOp.EQ, BinaryOp.NE) and self.semantics.types.get(expr.left) == BYTES:
+            equal = bytes_equal_expr(self.byte_operand(expr.left, ctx), self.byte_operand(expr.right, ctx))
+            return f"({equal})" if expr.op == BinaryOp.EQ else f"(!({equal}))"
         left_c = self.emit(expr.left, ctx)
         right_c = self.emit(expr.right, ctx)
         return f"(({left_c}) {op} ({right_c}))"
+
+    def byte_operand(self, expr: Expr, ctx: ExprContext) -> ByteOperand:
+        target = expr.target if isinstance(expr, (Name, MemberAccess)) else None
+        data = self.semantics.value_of(target if isinstance(target, ConstDecl) else expr)
+        if isinstance(data, bytes):
+            return ByteOperand.from_constant(data)
+
+        type_ref = target.type if isinstance(target, Field) else None
+        if isinstance(expr, Builtin) and expr.value == BuiltinValue.VALUE:
+            type_ref = ctx.value_type
+        if not isinstance(type_ref, BytesType):
+            raise EmitError(expr, "cannot determine how this byte sequence is stored")
+
+        length = self.semantics.value_of(type_ref.length)
+        fixed_length = length if isinstance(length, int) else None
+        return ByteOperand.from_storage(self.emit(expr, ctx), fixed_length)
 
     def _call(self, expr: Call, ctx: ExprContext) -> str:
         fn = FUNCTIONS.get(expr.function)

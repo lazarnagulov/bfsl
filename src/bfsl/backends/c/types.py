@@ -219,11 +219,7 @@ def _build_bitfield_view(
     c_type_name = formatter.type_name("bitfield", module_name, decl.name)
     c_storage = INT_KIND_TO_C.get(decl.storage, "uint8_t")
     bf_layout = analysis.layout.bitfields.get(decl) if analysis is not None else None
-    byte_size = (
-        bf_layout.size
-        if bf_layout is not None
-        else (analysis.layout.type_sizes.get(decl) if analysis is not None else None)
-    )
+    byte_size = bf_layout.size if bf_layout is not None else None
 
     members: list[BitfieldMemberView] = []
     for member in decl.members:
@@ -234,7 +230,17 @@ def _build_bitfield_view(
         members.append(BitfieldMemberView.from_member(member, c_type, bit_offset, width_bits))
 
     read_fn_name = formatter.read_fn_name("bitfield", module_name, decl.name)
-    return BitfieldView.from_decl(decl, c_type_name, read_fn_name, c_storage, byte_size, members)
+    from .step_builders import bitfield_cursor_helper
+
+    return BitfieldView.from_decl(
+        decl,
+        c_type_name,
+        read_fn_name,
+        c_storage,
+        byte_size,
+        members,
+        cursor_helper=bitfield_cursor_helper(decl, analysis),
+    )
 
 
 def _build_composite_view(
@@ -248,8 +254,6 @@ def _build_composite_view(
     base = formatter.type_name(kind.value, module_name, decl.name)
     comp_layout = analysis.layout.composites.get(decl) if analysis is not None else None
     byte_size = comp_layout.size if comp_layout is not None else None
-    if byte_size is None and analysis is not None:
-        byte_size = analysis.layout.type_sizes.get(decl)
 
     members: list[MemberView] = []
     for idx, item in enumerate(decl.members):
@@ -257,12 +261,17 @@ def _build_composite_view(
             case Field():
                 fl: FieldLayout | None = comp_layout.fields.get(item) if comp_layout is not None else None
                 c_type, array_suffix, _ = field_c_type_and_suffix(item.type, module_name, formatter, analysis)
-                members.append(MemberView.from_field(item, c_type, fl, array_suffix=array_suffix))
+                tag_c_name = f"{item.name}_alternative" if item.switch is not None else None
+                members.append(
+                    MemberView.from_field(item, c_type, fl, array_suffix=array_suffix, tag_c_name=tag_c_name)
+                )
             case Padding():
                 pad_size = const_int(item.size, analysis)
                 members.append(MemberView.from_padding(idx, pad_size))
 
     steps = steps_builder(decl, module_name, analysis, formatter) if steps_builder is not None else []
+    from .step_builders import build_free_steps
+
     return CompositeView.from_decl(
         decl,
         kind,
@@ -274,6 +283,7 @@ def _build_composite_view(
         free_fn_name=formatter.free_fn_name(base),
         parse_fn_name=formatter.parse_fn_name(decl.name) if kind == CompositeKind.FORMAT else None,
         steps=steps,
+        free_steps=build_free_steps(decl, module_name, analysis, formatter),
     )
 
 
@@ -285,14 +295,18 @@ def _build_union_view(
 ) -> UnionView:
     base = formatter.type_name("union", module_name, decl.name)
     byte_size = analysis.layout.type_sizes.get(decl) if analysis is not None else None
-    alternatives = [
-        UnionAlternativeView.from_alternative(
-            alt,
-            _alternative_size(alt, analysis),
-            c_type_for_ref(alt.type, module_name, formatter),
+    alternatives: list[UnionAlternativeView] = []
+    for alt in decl.alternatives:
+        c_type, array_suffix, _ = field_c_type_and_suffix(alt.type, module_name, formatter, analysis)
+        alternatives.append(
+            UnionAlternativeView.from_alternative(
+                alt,
+                _alternative_size(alt, analysis),
+                c_type,
+                array_suffix=array_suffix,
+                tag_name=formatter.enum_member_name(base, alt.name),
+            )
         )
-        for alt in decl.alternatives
-    ]
     read_fn_name = formatter.read_fn_name("union", module_name, decl.name)
     return UnionView.from_decl(decl, byte_size, base, read_fn_name, alternatives)
 

@@ -109,6 +109,7 @@ class _CachedModuleView:
     analysis: AnalysisContext | None
     formatter_source: NameFormatter | CGeneratorSettings | None
     view: ModuleView
+    with_steps: bool
 
     def matches(
         self,
@@ -116,9 +117,11 @@ class _CachedModuleView:
         module_name: str,
         analysis: AnalysisContext | None,
         formatter_source: NameFormatter | CGeneratorSettings | None,
+        with_steps: bool,
     ) -> bool:
         return (
-            self.module is module
+            self.with_steps == with_steps
+            and self.module is module
             and self.module_name == module_name
             and self.analysis is analysis
             and self.formatter_source is formatter_source
@@ -172,19 +175,26 @@ class CGenerator:
         analysis: AnalysisContext | None,
         formatter: NameFormatter | None,
         settings: CGeneratorSettings | None,
+        *,
+        with_steps: bool = True,
     ) -> ModuleView:
         formatter_source = formatter or settings
         cached = self._cached_module_view
-        if cached is not None and cached.matches(module, module_name, analysis, formatter_source):
+        if cached is not None and cached.matches(module, module_name, analysis, formatter_source, with_steps):
             return cached.view
 
+        # Headers never use read steps, and building them needs analysis for any non-literal expression.
+        steps_option: dict[str, Any] = {} if with_steps else {"steps_builder": None}
         view = build_module_view(
             module,
             module_name=module_name,
             analysis=analysis,
             formatter=_effective_formatter(formatter, settings),
+            **steps_option,
         )
-        self._cached_module_view = _CachedModuleView(module, module_name, analysis, formatter_source, view)
+        self._cached_module_view = _CachedModuleView(
+            module, module_name, analysis, formatter_source, view, with_steps
+        )
         return view
 
     def _generate_header(
@@ -199,7 +209,7 @@ class CGenerator:
         settings: CGeneratorSettings | None,
         consts_header_name: str | None = None,
     ) -> bool:
-        view = self._module_view(module, module_name, analysis, formatter, settings)
+        view = self._module_view(module, module_name, analysis, formatter, settings, with_steps=False)
         return self.renderer.generate(
             template_name,
             output_path,
@@ -271,6 +281,8 @@ class CGenerator:
         formatter = _effective_formatter(formatter, settings)
         formats = self._formats(module)
 
+        split = layout != "single" and len(formats) > 1
+
         if layout == "single":
             return self.generate_format_parsers(
                 formats,
@@ -284,6 +296,17 @@ class CGenerator:
             )
 
         changed = False
+        if split:
+            changed = self.generate_format_parsers(
+                [],
+                output_dir / f"{module_name}_types.c",
+                module_name=module_name,
+                analysis=analysis,
+                newline=newline,
+                formatter=formatter,
+                settings=settings,
+                source_module=module,
+            )
         for fmt in formats:
             resolved_name = (
                 filename(fmt)
@@ -299,6 +322,7 @@ class CGenerator:
                 formatter=formatter,
                 settings=settings,
                 source_module=module,
+                emit_definitions=not split,
             )
         return changed
 
@@ -312,6 +336,7 @@ class CGenerator:
         formatter: NameFormatter | None = None,
         settings: CGeneratorSettings | None = None,
         source_module: Module | None = None,
+        emit_definitions: bool = True,
     ) -> bool:
         view = build_parse_module_view(
             formats,
@@ -333,6 +358,7 @@ class CGenerator:
             newline=_effective_newline(newline, settings),
             **self._template_extra(settings),
             **type_extra,
+            emit_definitions=emit_definitions,
         )
 
     def generate_format_parser(
@@ -345,6 +371,7 @@ class CGenerator:
         formatter: NameFormatter | None = None,
         settings: CGeneratorSettings | None = None,
         source_module: Module | None = None,
+        emit_definitions: bool = True,
     ) -> bool:
         return self.generate_format_parsers(
             [fmt],
@@ -355,4 +382,5 @@ class CGenerator:
             formatter=formatter,
             settings=settings,
             source_module=source_module,
+            emit_definitions=emit_definitions,
         )
