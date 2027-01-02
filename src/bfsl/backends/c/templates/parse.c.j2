@@ -23,7 +23,7 @@ void {{ u.free_fn_name }}({{ u.c_type_name }}* value) {
 
 bfsl_status {{ u.read_fn_name }}(bfsl_cursor* cursor, {{ u.c_type_name }}* out) {
 {% if u.steps %}
-    {{ s.read_fn_body(u.c_type_name, u.free_fn_name, u.steps) | indent(4) }}
+{{ s.read_fn_body(u.c_type_name, u.free_fn_name, u.steps) }}
 {% else %}
     if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
     memset(out, 0, sizeof(*out));
@@ -48,14 +48,14 @@ static inline void {{ comp.free_fn_name }}_elem(void* elem) {
 void {{ comp.free_fn_name }}({{ comp.c_type_name }}* value) {
     if (!value) return;
 {% if comp.free_steps %}
-{{ s.free_steps(comp.free_steps) }}
+{{ s.free_steps(comp.free_steps) | indent(4, first=true) }}
 {% endif %}
 }
 
 {% if not comp.is_format %}
 bfsl_status {{ comp.read_fn_name }}(bfsl_cursor* cursor, {{ comp.c_type_name }}* out) {
 {% if comp.steps %}
-    {{ s.read_fn_body(comp.c_type_name, comp.free_fn_name, comp.steps) | indent(4) }}
+{{ s.read_fn_body(comp.c_type_name, comp.free_fn_name, comp.steps) }}
 {% else %}
     if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
     memset(out, 0, sizeof(*out));
@@ -84,7 +84,7 @@ bfsl_status {{ pf.fn_name }}(bfsl_reader* reader, {{ pf.struct_c_type }}* out, b
         return st;
     }
 {% if pf.steps %}
-    {{ s.render_steps(pf.steps) | indent(4) }}
+{{ s.render_steps(pf.steps) | indent(4, first=true) }}
 {% endif %}
 
     return BFSL_OK;
@@ -92,7 +92,9 @@ bfsl_status {{ pf.fn_name }}(bfsl_reader* reader, {{ pf.struct_c_type }}* out, b
 {% if cleanups %}
 
 cleanup:
-{{ s.close_regions(pf.steps) }}
+{% if s.close_regions(pf.steps) %}
+{{ s.close_regions(pf.steps) | indent(4, first=true) }}
+{% endif %}
     {{ cleanups[-1].free_fn_name }}(out);
     return st;
 {% endif %}
