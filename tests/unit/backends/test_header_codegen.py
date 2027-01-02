@@ -27,10 +27,10 @@ from support.build import (
 
 from bfsl.analysis import analyze
 from bfsl.analysis.layout import compute_layout
+from bfsl.backends import AnalysisContext
 from bfsl.backends.c.generator import CGenerator, TemplateRenderer
 from bfsl.backends.c.naming import NameFormatter
 from bfsl.backends.c.settings import CGeneratorSettings
-from bfsl.backends.c.view_builder import AnalysisContext
 from bfsl.ir.nodes import NamedType
 
 
@@ -177,8 +177,11 @@ def test_bitfield_header_msb_and_lsb_getters_and_offsets(
     assert "uint8_t raw;" in mod_h
     assert f"{fmt.read_fn_name('bitfield', 'bf', 'Flags')}(" in mod_h
     assert f"{fmt.read_fn_name('bitfield', 'bf', 'Chs')}(" in mod_h
-    assert "BFSL_BIT_ORDER_MSB" in mod_h
+    # Layout turns both declared orders into offsets from the least significant bit.
     assert "BFSL_BIT_ORDER_LSB" in mod_h
+    assert "BFSL_BIT_ORDER_MSB" not in mod_h
+    for offset, width in [(7, 1), (6, 1), (0, 6), (0, 6), (6, 2)]:
+        assert f"(uint8_t){offset}u,\n            (uint8_t){width}u," in mod_h
     assert f"{flags_type}_get_seq(" in mod_h
     assert f"{flags_type}_get_ext(" in mod_h
     assert f"{flags_type}_get_res(" in mod_h
