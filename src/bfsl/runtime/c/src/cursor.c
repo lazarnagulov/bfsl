@@ -206,3 +206,23 @@ uint64_t bfsl_cursor_remaining(bfsl_cursor* cursor) {
     if (!cursor || cursor->pos > cursor->total_len) return 0;
     return cursor->total_len - cursor->pos;
 }
+
+bfsl_status bfsl_cursor_peek(const bfsl_cursor* cursor, void* dest, uint64_t length) {
+    if (!cursor || !cursor->reader || (!dest && length > 0)) return BFSL_ERR_INVALID_ARGUMENT;
+    if (length == 0) return BFSL_OK;
+    if (length > cursor->total_len - cursor->pos)
+        return BFSL_ERR_TRUNCATED;
+
+    size_t wanted = (size_t)length;
+    if ((uint64_t)wanted != length)
+        return BFSL_ERR_TOO_LARGE;
+
+    size_t bytes_read = 0;
+    bfsl_status status = bfsl_reader_read(cursor->reader, cursor->pos, dest, wanted, &bytes_read);
+    if (status != BFSL_OK)
+        return status;
+    if (bytes_read != wanted)
+        return BFSL_ERR_TRUNCATED;
+
+    return BFSL_OK;
+}

@@ -13,5 +13,6 @@
 #include <bfsl/diag.h>
 #include <bfsl/reader.h>
 #include <bfsl/vec.h>
+#include <bfsl/bytes.h>
 
 #endif // BFSL_RUNTIME_H

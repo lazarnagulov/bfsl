@@ -80,17 +80,14 @@ uint32_t bfsl_crc32_finalize(uint32_t state) {
     return state ^ 0xFFFFFFFFu;
 }
 
-bfsl_status bfsl_crc32_reader_range(
+/* Feeds [offset, offset + length) into *state. The caller rules out overflow. */
+static bfsl_status bfsl_crc32__reader_update(
     bfsl_reader* reader,
     uint64_t offset,
     uint64_t length,
-    uint32_t* out_crc
+    uint32_t* state
 ) {
-    if (!reader || !out_crc) return BFSL_ERR_INVALID_ARGUMENT;
-    if (length > UINT64_MAX - offset) return BFSL_EOF;
-
     uint8_t chunk[BFSL_CRC32_CHUNK_SIZE];
-    uint32_t crc = bfsl_crc32_init();
 
     while (length > 0) {
         size_t want = length < sizeof chunk ? (size_t)length : sizeof chunk;
@@ -100,11 +97,48 @@ bfsl_status bfsl_crc32_reader_range(
         if (status != BFSL_OK) return status;
         if (got != want) return BFSL_ERR_TRUNCATED;
 
-        crc = bfsl_crc32_update(crc, chunk, want);
+        *state = bfsl_crc32_update(*state, chunk, want);
         offset += want;
         length -= want;
     }
+    return BFSL_OK;
+}
 
-    *out_crc = bfsl_crc32_finalize(crc);
+bfsl_status bfsl_crc32_reader_range(
+    bfsl_reader* reader,
+    uint64_t offset,
+    uint64_t length,
+    uint32_t* out_crc
+) {
+    if (!reader || !out_crc) return BFSL_ERR_INVALID_ARGUMENT;
+    if (length > UINT64_MAX - offset) return BFSL_EOF;
+
+    uint32_t state = bfsl_crc32_init();
+    bfsl_status status = bfsl_crc32__reader_update(reader, offset, length, &state);
+    if (status != BFSL_OK) return status;
+
+    *out_crc = bfsl_crc32_finalize(state);
+    return BFSL_OK;
+}
+
+bfsl_status bfsl_crc32_reader_ranges(
+    bfsl_reader* reader,
+    const uint64_t ranges[][2],
+    size_t count,
+    uint32_t* out_crc
+) {
+    if (!reader || !out_crc || (!ranges && count > 0)) return BFSL_ERR_INVALID_ARGUMENT;
+
+    uint32_t state = bfsl_crc32_init();
+    for (size_t i = 0; i < count; ++i) {
+        uint64_t start = ranges[i][0];
+        uint64_t end = ranges[i][1];
+        if (end < start) return BFSL_ERR_INVALID_ARGUMENT;
+
+        bfsl_status status = bfsl_crc32__reader_update(reader, start, end - start, &state);
+        if (status != BFSL_OK) return status;
+    }
+
+    *out_crc = bfsl_crc32_finalize(state);
     return BFSL_OK;
 }
