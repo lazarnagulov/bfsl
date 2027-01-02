@@ -84,4 +84,51 @@ bfsl_status bfsl_crc32_reader_range(
     uint32_t* out_crc
 );
 
+/**
+ * @brief Computes one CRC-32 over several byte ranges of a reader.
+ *
+ * The result is the checksum of the ranges concatenated in array order. Ranges
+ * may overlap, and need not be sorted; overlapping bytes are counted each time.
+ * Each range is read in fixed-size chunks, so memory use is constant.
+ *
+ * Ranges are processed in order, so earlier ranges may already have been read
+ * when a later one fails.
+ *
+ * @param[in]  reader  Open reader.
+ * @param[in]  ranges  Array of @p count half-open ranges {start, end}, in bytes;
+ *                     the byte at @p end is not included. A range with
+ *                     @p start equal to @p end is empty: it is not read and its
+ *                     offsets are not checked. May be NULL if @p count is 0.
+ * @param[in]  count   Number of ranges. If 0, the reader is not accessed and the
+ *                     result is the checksum of empty input (0).
+ * @param[out] out_crc Receives the final checksum on success. Unchanged on
+ *                     failure.
+ *
+ * @retval BFSL_OK                   Success.
+ * @retval BFSL_EOF                  A range extends past the end of the data.
+ * @retval BFSL_ERR_INVALID_ARGUMENT @p reader or @p out_crc is NULL, @p ranges is
+ *                                   NULL while @p count is not 0, or a range has
+ *                                   @p end less than @p start.
+ * @retval BFSL_ERR_TRUNCATED        Fewer bytes than requested were returned
+ *                                   without a read error.
+ *
+ * Other errors from bfsl_reader_read() are propagated.
+ *
+ * @par Example
+ * @code{.c}
+ * // Checksum a 64-byte block, skipping the stored CRC at bytes 8..11.
+ * const uint64_t ranges[][2] = { { 0, 8 }, { 12, 64 } };
+ * uint32_t crc;
+ * bfsl_status status = bfsl_crc32_reader_ranges(reader, ranges, 2, &crc);
+ * @endcode
+ *
+ * @see bfsl_crc32_reader_range()
+ */
+bfsl_status bfsl_crc32_reader_ranges(
+    bfsl_reader* reader,
+    const uint64_t ranges[][2],
+    size_t count,
+    uint32_t* out_crc
+);
+
 #endif // BFSL_CRC32_H

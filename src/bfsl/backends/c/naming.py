@@ -54,8 +54,8 @@ class NameFormatter:
 
 
 def _to_pascal(value: str) -> str:
-    parts = [p for p in value.replace("-", "_").split("_") if p]
-    return "".join(p[:1].upper() + p[1:].lower() for p in parts)
+    parts = [p for p in _to_snake(value).split("_") if p]
+    return "".join(p[:1].upper() + p[1:] for p in parts)
 
 
 def _to_snake(value: str) -> str:
@@ -64,6 +64,7 @@ def _to_snake(value: str) -> str:
         if (
             ch.isupper()
             and i > 0
+            and value[i - 1] not in "_-"
             and (value[i - 1].islower() or (i + 1 < len(value) and value[i + 1].islower()))
         ):
             out.append("_")

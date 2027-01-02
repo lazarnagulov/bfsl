@@ -398,4 +398,21 @@ bfsl_status bfsl_cursor_skip(bfsl_cursor* cursor, uint64_t length);
  */
 uint64_t bfsl_cursor_remaining(bfsl_cursor* cursor);
 
+/**
+ * @brief Reads bytes at the current cursor position without advancing it.
+ *
+ * @param[in]  cursor Cursor to read from. Must not be NULL.
+ * @param[out] dest   Destination buffer. Must not be NULL when @p length > 0.
+ * @param[in]  length Number of bytes to inspect.
+ *
+ * @retval BFSL_OK                   Bytes were copied into @p dest.
+ * @retval BFSL_ERR_INVALID_ARGUMENT @p cursor or its reader is NULL, or @p dest
+ *                                   is NULL with nonzero @p length.
+ * @retval BFSL_ERR_TRUNCATED        Not enough data remains in the reader.
+ * @retval BFSL_ERR_TOO_LARGE        @p length exceeds `size_t`.
+ *
+ * @see bfsl_cursor_read_bytes(), bfsl_cursor_remaining()
+ */
+bfsl_status bfsl_cursor_peek(const bfsl_cursor* cursor, void* dest, uint64_t length);
+
 #endif // BFSL_CURSOR_H

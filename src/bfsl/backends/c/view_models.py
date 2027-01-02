@@ -146,6 +146,7 @@ class BitfieldView(View):
     bit_order: str
     byte_size: int | None = None
     members: list[BitfieldMemberView] = field(default_factory=list)
+    cursor_helper: str | None = None
 
     @classmethod
     def from_decl(
@@ -156,6 +157,7 @@ class BitfieldView(View):
         c_storage: str,
         byte_size: int | None,
         members: list[BitfieldMemberView],
+        cursor_helper: str | None = None,
     ) -> Self:
         return cls(
             name=decl.name,
@@ -165,6 +167,7 @@ class BitfieldView(View):
             bit_order=decl.bit_order.value,
             byte_size=byte_size,
             members=members,
+            cursor_helper=cursor_helper,
         )
 
 
@@ -185,6 +188,7 @@ class MemberView(View):
     has_checksum: bool = False
     has_expect: bool = False
     has_where: bool = False
+    tag_c_name: str | None = None
 
     @classmethod
     def from_padding(cls, idx: int, pad_size: int | None) -> Self:
@@ -204,6 +208,7 @@ class MemberView(View):
         c_type: str,
         layout: FieldLayout | None,
         array_suffix: str | None = None,
+        tag_c_name: str | None = None,
     ) -> Self:
         return cls(
             name=field.name,
@@ -221,6 +226,7 @@ class MemberView(View):
             has_checksum=field.checksum is not None,
             has_expect=field.expect is not None,
             has_where=field.where is not None,
+            tag_c_name=tag_c_name,
         )
 
 
@@ -235,6 +241,8 @@ class CompositeView(View):
     declared_endian: str | None = None
     byte_size: int | None = None
     members: list[MemberView] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
+    free_steps: list[Step] = field(default_factory=list)
     validation_count: int = 0
     assertion_count: int = 0
 
@@ -254,6 +262,8 @@ class CompositeView(View):
         read_fn_name: str | None = None,
         free_fn_name: str | None = None,
         parse_fn_name: str | None = None,
+        steps: list[Step] | None = None,
+        free_steps: list[Step] | None = None,
     ) -> Self:
         return cls(
             name=decl.name,
@@ -271,6 +281,8 @@ class CompositeView(View):
             members=members,
             validation_count=len(decl.validations),
             assertion_count=len(decl.assertions),
+            steps=steps if steps else [],
+            free_steps=free_steps if free_steps else [],
         )
 
 
@@ -281,15 +293,26 @@ class UnionAlternativeView(View):
     ir_type_kind: str
     c_type: str = "uint8_t"
     size: int | None = None
+    array_suffix: str | None = None
+    tag_name: str = ""
 
     @classmethod
-    def from_alternative(cls, alt: UnionAlternative, alt_size: int | None, c_type: str) -> Self:
+    def from_alternative(
+        cls,
+        alt: UnionAlternative,
+        alt_size: int | None,
+        c_type: str,
+        array_suffix: str | None = None,
+        tag_name: str = "",
+    ) -> Self:
         return cls(
             name=alt.name,
             c_field_name=alt.name,
             ir_type_kind=type(alt.type).__name__,
             c_type=c_type,
             size=alt_size,
+            array_suffix=array_suffix,
+            tag_name=tag_name,
         )
 
 
@@ -301,6 +324,7 @@ class UnionView(View):
     free_fn_name: str
     byte_size: int | None = None
     alternatives: list[UnionAlternativeView] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
 
     @classmethod
     def from_decl(

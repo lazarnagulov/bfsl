@@ -1,0 +1,404 @@
+{% import "macros.j2" as m %}
+
+{#
+  Layout rule: every macro returns a block that starts at column 0 and has no trailing newline.
+  The caller indents a nested block with `indent(4, first=true)` on a line of its own.
+  Tags are written as `{%- ... +%}` so that the output does not depend on trim_blocks.
+  The one exception is read_fn_body, which returns an already indented function body.
+#}
+
+{% macro read_int(step) -%}
+{
+    st = {{ step.cursor_helper }}(cursor, &({{ step.c_target_expr }}));
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read field"') | indent(4, first=true) }}
+}
+{%- endmacro %}
+
+{% macro read_bitfield(step) -%}
+{
+    st = {{ step.read_fn_name }}(cursor, &({{ step.c_target_expr }}));
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read bitfield"') | indent(4, first=true) }}
+}
+{%- endmacro %}
+
+{% macro read_composite(step) -%}
+{
+    st = {{ step.read_fn_name }}(cursor, &({{ step.c_target_expr }}));
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read composite"') | indent(4, first=true) }}
+}
+{%- endmacro %}
+
+{% macro check_expect_int(step) -%}
+{
+    if ({{ step.actual_expr }} != ({{ step.expected_literal }})) {
+        st = BFSL_ERR_EXPECT_MISMATCH;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "unexpected value");
+        goto cleanup;
+    }
+}
+{%- endmacro %}
+
+{% macro check_expect_bytes(step) -%}
+if (!({{ step.c_cond_expr }})) {
+    st = BFSL_ERR_EXPECT_MISMATCH;
+    bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "expected byte sequence mismatch");
+    goto cleanup;
+}
+{%- endmacro %}
+
+{% macro skip_padding(step) -%}
+{%- if step.length_expr is not none -%}
+{
+    st = bfsl_cursor_skip(cursor, {{ step.length_expr }});
+{{ m.check_status("st", step.offset_expr if step.offset_expr is defined else "cursor->pos", step.pad_name, '"failed to skip padding"') | indent(4, first=true) }}
+}
+{%- else -%}
+#error "Missing length expression for padding '{{ step.pad_name }}'"
+{%- endif -%}
+{%- endmacro %}
+
+{% macro condition_guard(step) -%}
+{%- if step.c_condition_expr is not none -%}
+if ({{ step.c_condition_expr }}) {
+{{ render_steps(step.body_steps) | indent(4, first=true) }}
+}
+{%- else -%}
+#error "Missing condition expression for field '{{ step.field_name }}'"
+{%- endif -%}
+{%- endmacro %}
+
+{% macro init_vec(step) -%}
+{
+    bfsl_vec_init(&{{ step.vec_expr }}, {{ step.elem_size_expr }});
+{%- if step.reserve_expr is not none +%}
+    st = bfsl_vec_reserve(&{{ step.vec_expr }}, {{ step.reserve_expr }});
+{{ m.check_status("st", "cursor->pos", step.field_name, '"failed to reserve vector capacity"') | indent(4, first=true) }}
+{%- endif +%}
+}
+{%- endmacro %}
+
+{% macro read_fixed_bytes(step) -%}
+{%- if step.length > 0 -%}
+{
+    st = bfsl_cursor_read_bytes(cursor, {{ step.target_expr }}, (uint64_t){{ step.length }}u);
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read fixed bytes"') | indent(4, first=true) }}
+}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro read_bytes(step) -%}
+{
+{%- if step.length_expr is not none +%}
+    uint64_t len = (uint64_t)({{ step.length_expr }});
+    st = len > bfsl_cursor_remaining(cursor) ? BFSL_ERR_TRUNCATED : BFSL_OK;
+{{ m.check_status("st", step.offset_expr, step.field_name, '"not enough data for bytes"') | indent(4, first=true) }}
+    st = bfsl_vec_reserve(&{{ step.vec_expr }}, (size_t)len);
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to reserve byte buffer"') | indent(4, first=true) }}
+    st = bfsl_cursor_read_bytes(cursor, {{ step.vec_expr }}.items, len);
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read bytes"') | indent(4, first=true) }}
+    {{ step.vec_expr }}.count = (size_t)len;
+{%- else +%}
+    #error "Unsupported bytes length expression: {{ step.raw_length_kind }}"
+{%- endif +%}
+}
+{%- endmacro %}
+
+{% macro check_where(step) -%}
+{%- if step.c_cond_expr is not none -%}
+{
+    if (!({{ step.c_cond_expr }})) {
+        st = BFSL_ERR_WHERE_FAILED;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "where constraint failed");
+        goto cleanup;
+    }
+}
+{%- else -%}
+#error "Missing where condition expression for field '{{ step.field_name }}'"
+{%- endif -%}
+{%- endmacro %}
+
+{% macro read_fixed_array(step) -%}
+{
+    for (size_t i = 0; i < (size_t){{ step.count }}u; ++i) {
+        {{ step.elem_c_type }} {{ step.elem_var_expr }};
+        memset(&{{ step.elem_var_expr }}, 0, sizeof({{ step.elem_var_expr }}));
+{%- if step.elem_steps +%}
+{{ render_steps(step.elem_steps) | indent(8, first=true) }}
+{%- endif +%}
+        {{ step.target_expr }}[i] = {{ step.elem_var_expr }};
+    }
+}
+{%- endmacro %}
+
+{% macro read_enum(step) -%}
+{
+    {{ step.raw_c_type }} raw = 0;
+    st = {{ step.cursor_helper }}(cursor, &raw);
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to read enum"') | indent(4, first=true) }}
+{%- if not step.is_open +%}
+    if ({% for name in step.allowed %}raw != {{ name }}{% if not loop.last %} && {% endif %}{% else %}1{% endfor %}) {
+        st = BFSL_ERR_INVALID_ENUM;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "invalid enum value");
+        goto cleanup;
+    }
+{%- endif +%}
+    {{ step.c_target_expr }} = ({{ step.enum_c_type }})raw;
+}
+{%- endmacro %}
+
+{% macro bounded(step) -%}
+{
+    uint64_t region_length = (uint64_t)({{ step.length_expr }});
+    st = bfsl_reader_open_slice(&{{ step.region_name }}, cursor->reader, cursor->pos, region_length);
+{{ m.check_status("st", step.offset_expr, step.field_name, '"sized field exceeds the available data"') | indent(4, first=true) }}
+    bfsl_cursor bounded_cursor;
+    st = bfsl_cursor_init(&bounded_cursor, {{ step.region_name }});
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to open sized field"') | indent(4, first=true) }}
+    {
+        bfsl_cursor* cursor = &bounded_cursor;
+{{ render_steps(step.body_steps) | indent(8, first=true) }}
+        if (cursor->pos != region_length) {
+            st = BFSL_ERR_SIZE_MISMATCH;
+            bfsl_diag_set(diag, st, cursor->pos, "{{ step.field_name }}", "size mismatch");
+            goto cleanup;
+        }
+    }
+    st = bfsl_cursor_skip(cursor, region_length);
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to skip sized field"') | indent(4, first=true) }}
+    bfsl_reader_close({{ step.region_name }});
+    {{ step.region_name }} = NULL;
+}
+{%- endmacro %}
+
+{% macro close_regions(steps) -%}
+{%- for step in steps if step.kind == "declare_region" -%}
+{{ "" if loop.first else "\n" }}if ({{ step.name }} != NULL) {
+    bfsl_reader_close({{ step.name }});
+}
+{%- endfor -%}
+{%- endmacro %}
+
+{% macro free_steps(steps) -%}
+{%- for step in steps -%}
+{{ "" if loop.first else "\n" }}
+{%- if step.kind == "free_vec" -%}
+bfsl_vec_free(&{{ step.target_expr }}, {{ step.elem_free_fn_name }});
+{%- elif step.kind == "free_value" -%}
+{{ free_value(step) }}
+{%- elif step.kind == "free_array" -%}
+for (size_t i = 0; i < {{ step.count }}; ++i) {
+{{ free_steps(step.body_steps) | indent(4, first=true) }}
+}
+{%- elif step.kind == "free_union" -%}
+{%- for c in step.cases -%}
+{{ "" if loop.first else "\n" }}if ({{ c.c_cond_expr }}) {
+{{ free_steps(c.steps) | indent(4, first=true) }}
+}
+{%- endfor -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endmacro %}
+
+{% macro read_fn_body(c_type_name, free_fn_name, steps) -%}
+{{ "    " }}if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+    bfsl_diag local_diag;
+    bfsl_diag* diag = &local_diag;
+    bfsl_diag_reset(diag);
+    bfsl_status st = BFSL_OK;
+{%- if steps +%}
+{{ render_steps(steps) | indent(4, first=true) }}
+{%- endif +%}
+    return BFSL_OK;
+
+cleanup:
+{%- if close_regions(steps) +%}
+{{ close_regions(steps) | indent(4, first=true) }}
+{%- endif +%}
+    {{ free_fn_name }}(out);
+    return st;
+{%- endmacro %}
+
+{% macro read_array(step) -%}
+{%- if step.count_expr is not none -%}
+{
+    size_t count = (size_t)({{ step.count_expr }});
+    if ({{ step.vec_expr }}.elem_size == 0) {
+        bfsl_vec_init(&{{ step.vec_expr }}, sizeof({{ step.elem_c_type }}));
+    }
+    st = bfsl_vec_reserve(&{{ step.vec_expr }}, count);
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to reserve array capacity"') | indent(4, first=true) }}
+    for (size_t i = 0; i < count; ++i) {
+        {{ step.elem_c_type }} {{ step.elem_var_expr }};
+        memset(&{{ step.elem_var_expr }}, 0, sizeof({{ step.elem_var_expr }}));
+{%- if step.elem_steps +%}
+{{ render_steps(step.elem_steps) | indent(8, first=true) }}
+{%- endif +%}
+        if (!bfsl_vec_push(&{{ step.vec_expr }}, &{{ step.elem_var_expr }})) {
+            st = BFSL_ERR_OUT_OF_MEMORY;
+            bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "failed to push array element");
+            goto cleanup;
+        }
+    }
+}
+{%- else -%}
+#error "Missing dynamic count expression for array field '{{ step.field_name }}'"
+{%- endif -%}
+{%- endmacro %}
+
+{% macro read_repeat_element(step) -%}
+uint64_t pos_before = cursor->pos;
+{{ step.elem_c_type }} {{ step.elem_var_expr }};
+memset(&{{ step.elem_var_expr }}, 0, sizeof({{ step.elem_var_expr }}));
+{%- if step.elem_steps +%}
+{{ render_steps(step.elem_steps) }}
+{%- endif +%}
+if (cursor->pos <= pos_before) {
+    st = BFSL_ERR_SIZE_MISMATCH;
+    bfsl_diag_set(diag, st, cursor->pos, "{{ step.field_name }}", "repeated element consumed 0 bytes");
+    goto cleanup;
+}
+if (!bfsl_vec_push(&{{ step.vec_expr }}, &{{ step.elem_var_expr }})) {
+    st = BFSL_ERR_OUT_OF_MEMORY;
+    bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "failed to push array element");
+    goto cleanup;
+}
+{%- endmacro %}
+
+{% macro read_repeat_array(step) -%}
+{
+    if ({{ step.vec_expr }}.elem_size == 0) {
+        bfsl_vec_init(&{{ step.vec_expr }}, sizeof({{ step.elem_c_type }}));
+    }
+{%- if step.repeat_kind == "while" +%}
+    while ({{ step.cond_expr }}) {
+{{ read_repeat_element(step) | indent(8, first=true) }}
+    }
+{%- elif step.repeat_kind == "until" +%}
+    for (;;) {
+{{ read_repeat_element(step) | indent(8, first=true) }}
+        if ({{ step.cond_expr }}) {
+            break;
+        }
+    }
+{%- else +%}
+#error "Unsupported repeat kind '{{ step.repeat_kind }}' for field '{{ step.field_name }}'"
+{%- endif +%}
+}
+{%- endmacro %}
+
+{% macro switch_block(step) -%}
+{%- for c in step.cases -%}
+{{ "" if loop.first else "\n" }}{{ "if" if loop.first else "else if" }} ({{ c.c_cond_expr }}) {
+{{ render_steps(c.steps) | indent(4, first=true) }}
+}
+{%- endfor -%}
+{{ "\n" if step.cases else "" }}{{ "else" if step.cases else "if (1)" }} {
+{%- if step.default_steps +%}
+{{ render_steps(step.default_steps) | indent(4, first=true) }}
+{%- else +%}
+    st = BFSL_ERR_UNSUPPORTED_VARIANT;
+    bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "unsupported union variant");
+    goto cleanup;
+{%- endif +%}
+}
+{%- endmacro %}
+
+{% macro checksum_block(step) -%}
+{
+    uint32_t computed = 0;
+{%- if step.is_contiguous +%}
+    st = bfsl_crc32_reader_range(cursor->reader, {{ step.range_names[0] }}[0], {{ step.range_names[0] }}[1] - {{ step.range_names[0] }}[0], &computed);
+{%- else +%}
+    const uint64_t ranges[][2] = {
+{%- for name in step.range_names +%}
+        { {{ name }}[0], {{ name }}[1] },
+{%- endfor +%}
+    };
+    st = bfsl_crc32_reader_ranges(cursor->reader, ranges, sizeof(ranges) / sizeof(ranges[0]), &computed);
+{%- endif +%}
+{{ m.check_status("st", step.offset_expr, step.field_name, '"failed to compute checksum"') | indent(4, first=true) }}
+    if (computed != (uint32_t)({{ step.expected_expr }})) {
+        st = BFSL_ERR_CHECKSUM_MISMATCH;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.field_name }}", "checksum mismatch");
+        goto cleanup;
+    }
+}
+{%- endmacro %}
+
+{% macro check_validate(step) -%}
+{%- if step.c_cond_expr is not none -%}
+{
+    if (!({{ step.c_cond_expr }})) {
+        st = BFSL_ERR_VALIDATE_FAILED;
+        bfsl_diag_set(diag, st, {{ step.offset_expr }}, "{{ step.name }}", "validation failed");
+        goto cleanup;
+    }
+}
+{%- else -%}
+#error "Missing condition expression for validation '{{ step.name }}'"
+{%- endif -%}
+{%- endmacro %}
+
+{% macro free_value(step) -%}
+{
+    {{ step.free_fn_name }}(&({{ step.target_expr }}));
+}
+{%- endmacro %}
+
+{% macro render_step(step) -%}
+{%- if step.kind == "read_int" -%}
+{{ read_int(step) }}
+{%- elif step.kind == "read_bitfield" -%}
+{{ read_bitfield(step) }}
+{%- elif step.kind == "read_composite" -%}
+{{ read_composite(step) }}
+{%- elif step.kind == "read_enum" -%}
+{{ read_enum(step) }}
+{%- elif step.kind == "assign" -%}
+{{ step.target_expr }} = {{ step.value_expr }};
+{%- elif step.kind == "declare_region" -%}
+bfsl_reader* {{ step.name }} = NULL;
+{%- elif step.kind == "declare_range" -%}
+uint64_t {{ step.name }}[2] = { 0, 0 };
+{%- elif step.kind == "bounded" -%}
+{{ bounded(step) }}
+{%- elif step.kind == "check_expect_int" -%}
+{{ check_expect_int(step) }}
+{%- elif step.kind == "check_expect_bytes" -%}
+{{ check_expect_bytes(step) }}
+{%- elif step.kind == "skip_padding" -%}
+{{ skip_padding(step) }}
+{%- elif step.kind == "condition_guard" -%}
+{{ condition_guard(step) }}
+{%- elif step.kind == "init_vec" -%}
+{{ init_vec(step) }}
+{%- elif step.kind == "read_fixed_bytes" -%}
+{{ read_fixed_bytes(step) }}
+{%- elif step.kind == "read_bytes" -%}
+{{ read_bytes(step) }}
+{%- elif step.kind == "check_where" -%}
+{{ check_where(step) }}
+{%- elif step.kind == "read_fixed_array" -%}
+{{ read_fixed_array(step) }}
+{%- elif step.kind == "read_array" -%}
+{{ read_array(step) }}
+{%- elif step.kind == "read_repeat_array" -%}
+{{ read_repeat_array(step) }}
+{%- elif step.kind == "switch" -%}
+{{ switch_block(step) }}
+{%- elif step.kind == "checksum" -%}
+{{ checksum_block(step) }}
+{%- elif step.kind == "check_validate" -%}
+{{ check_validate(step) }}
+{%- elif step.kind == "free_value" -%}
+{{ free_value(step) }}
+{%- endif -%}
+{%- endmacro %}
+
+{# The cleanup step is emitted by parse.c.j2 as a trailing label. #}
+{% macro render_steps(steps) -%}
+{%- for step in steps if step.kind != "cleanup" -%}
+{{ "" if loop.first else "\n\n" }}{{ render_step(step) }}
+{%- endfor -%}
+{%- endmacro %}

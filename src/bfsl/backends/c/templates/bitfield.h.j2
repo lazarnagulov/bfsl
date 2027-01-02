@@ -15,7 +15,7 @@ static inline bool {{ bf.c_type_name }}_get_{{ m.c_field_name }}(const {{ bf.c_t
             (uint8_t)({{ bf.byte_size or 1 }}u * 8u),
             (uint8_t){{ m.bit_offset }}u,
             (uint8_t){{ m.width_bits }}u,
-            {{ "BFSL_BIT_ORDER_MSB" if bf.bit_order == "msb_first" else "BFSL_BIT_ORDER_LSB" }},
+            BFSL_BIT_ORDER_LSB,
             &raw_val)) {
         return false;
     }

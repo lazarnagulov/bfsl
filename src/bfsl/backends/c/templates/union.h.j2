@@ -1,6 +1,14 @@
+{% if union.alternatives %}
+enum {
+{% for alt in union.alternatives %}
+    {{ alt.tag_name }} = {{ loop.index }},
+{% endfor %}
+};
+
+{% endif %}
 typedef union {{ union.c_type_name }} {
 {% for alt in union.alternatives %}
-    {{ alt.c_type }} {{ alt.c_field_name }};
+    {{ alt.c_type }} {{ alt.c_field_name }}{{ alt.array_suffix or "" }};
 {% endfor %}
 } {{ union.c_type_name }};
 

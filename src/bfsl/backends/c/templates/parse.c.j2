@@ -1,22 +1,103 @@
 {% import "macros.j2" as m %}
+{% import "steps.j2" as s %}
+{% set inc_style = settings.include_style if settings is defined and settings else "quoted" %}
+{% set rt_header = settings.runtime_header if settings is defined and settings else "bfsl/runtime.h" %}
 {{ m.auto_generated_banner() }}
-#include "{{ name }}.h"
+{{ m.include_header(rt_header, inc_style) }}
+{{ m.include_header(name ~ ".h", "quoted") }}
 #include <string.h>
 
+{% if emit_definitions | default(true) %}
+{% for bf in bitfields | default([]) if bf.cursor_helper %}
+bfsl_status {{ bf.read_fn_name }}(bfsl_cursor* cursor, {{ bf.c_type_name }}* out) {
+    if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+    return {{ bf.cursor_helper }}(cursor, &out->raw);
+}
+
+{% endfor %}
+{% for u in unions | default([]) %}
+void {{ u.free_fn_name }}({{ u.c_type_name }}* value) {
+    (void)value;
+}
+
+bfsl_status {{ u.read_fn_name }}(bfsl_cursor* cursor, {{ u.c_type_name }}* out) {
+{% if u.steps %}
+{{ s.read_fn_body(u.c_type_name, u.free_fn_name, u.steps) }}
+{% else %}
+    if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+{% if u.byte_size is not none and u.byte_size > 0 %}
+    return bfsl_cursor_read_bytes(cursor, out, (uint64_t){{ u.byte_size }}u);
+{% else %}
+    return BFSL_OK;
+{% endif %}
+{% endif %}
+}
+
+{% endfor %}
+{% for comp in (structs | default([])) + (formats | default([])) %}
+{% if comp.free_steps %}
+static inline void {{ comp.free_fn_name }}_elem(void* elem) {
+    {{ comp.free_fn_name }}(({{ comp.c_type_name }}*)elem);
+}
+
+{% endif %}
+{% endfor %}
+{% for comp in (structs | default([])) + (formats | default([])) %}
+void {{ comp.free_fn_name }}({{ comp.c_type_name }}* value) {
+    if (!value) return;
+{% if comp.free_steps %}
+{{ s.free_steps(comp.free_steps) | indent(4, first=true) }}
+{% endif %}
+}
+
+{% if not comp.is_format %}
+bfsl_status {{ comp.read_fn_name }}(bfsl_cursor* cursor, {{ comp.c_type_name }}* out) {
+{% if comp.steps %}
+{{ s.read_fn_body(comp.c_type_name, comp.free_fn_name, comp.steps) }}
+{% else %}
+    if (!cursor || !out) return BFSL_ERR_INVALID_ARGUMENT;
+    memset(out, 0, sizeof(*out));
+{% if comp.byte_size is not none and comp.byte_size > 0 %}
+    return bfsl_cursor_read_bytes(cursor, out, (uint64_t){{ comp.byte_size }}u);
+{% else %}
+    return BFSL_OK;
+{% endif %}
+{% endif %}
+}
+
+{% endif %}
+{% endfor %}
+{% endif %}
 {% for pf in parse_functions %}
 bfsl_status {{ pf.fn_name }}(bfsl_reader* reader, {{ pf.struct_c_type }}* out, bfsl_diag* diag) {
     if (!reader || !out) return BFSL_ERR_INVALID_ARGUMENT;
     bfsl_diag_reset(diag);
     memset(out, 0, sizeof(*out));
 
-    bfsl_cursor cursor;
-    bfsl_status st = bfsl_cursor_init(&cursor, reader);
-    {{ m.check_status("st", "0", "", '"failed to initialize cursor"') | indent(4) }}
+    bfsl_cursor root_cursor;
+    bfsl_cursor* cursor = &root_cursor;
+    bfsl_status st = bfsl_cursor_init(cursor, reader);
+    if (st != BFSL_OK) {
+        bfsl_diag_set(diag, st, 0, "", "failed to initialize cursor");
+        return st;
+    }
 {% if pf.steps %}
-    {{ m.render_steps(pf.steps) | indent(4) }}
+{{ s.render_steps(pf.steps) | indent(4, first=true) }}
 {% endif %}
 
     return BFSL_OK;
+{% set cleanups = pf.steps | selectattr("kind", "equalto", "cleanup") | list %}
+{% if cleanups %}
+
+cleanup:
+{% if s.close_regions(pf.steps) %}
+{{ s.close_regions(pf.steps) | indent(4, first=true) }}
+{% endif %}
+    {{ cleanups[-1].free_fn_name }}(out);
+    return st;
+{% endif %}
 }
 {% if not loop.last %}
 

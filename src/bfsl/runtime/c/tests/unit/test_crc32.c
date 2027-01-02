@@ -153,6 +153,142 @@ void test_crc32_reader_range_invalid_arguments(void) {
     TEST_ASSERT_EQUAL_INT(BFSL_ERR_INVALID_ARGUMENT, bfsl_crc32_reader_range(fixture_reader(&fx), 0, 1, NULL));
 }
 
+void test_crc32_reader_ranges_skips_gaps(void) {
+    static const uint8_t data[] = "xx1234yy56789zz";
+    static const uint64_t ranges[][2] = {{2, 6}, {8, 13}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data) - 1);
+
+    uint32_t crc = 0;
+    bfsl_status status = bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc);
+
+    TEST_ASSERT_EQUAL_INT(BFSL_OK, status);
+    TEST_ASSERT_EQUAL_HEX32(UINT32_C(0xCBF43926), crc);
+    TEST_ASSERT_EQUAL_UINT64(2, fx.mock.read_calls);
+}
+
+void test_crc32_reader_ranges_uses_array_order(void) {
+    static const uint8_t data[] = "56789--1234";
+    static const uint64_t ranges[][2] = {{7, 11}, {0, 5}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data) - 1);
+
+    uint32_t crc = 0;
+    bfsl_status status = bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc);
+
+    TEST_ASSERT_EQUAL_INT(BFSL_OK, status);
+    TEST_ASSERT_EQUAL_HEX32(UINT32_C(0xCBF43926), crc);
+}
+
+void test_crc32_reader_ranges_counts_overlapping_bytes_twice(void) {
+    static const uint8_t data[] = "abc";
+    static const uint64_t ranges[][2] = {{0, 3}, {0, 3}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data) - 1);
+
+    uint32_t crc = 0;
+    bfsl_status status = bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc);
+
+    uint32_t expected = bfsl_crc32_finalize(bfsl_crc32_update(bfsl_crc32_init(), "abcabc", 6));
+    TEST_ASSERT_EQUAL_INT(BFSL_OK, status);
+    TEST_ASSERT_EQUAL_HEX32(expected, crc);
+}
+
+void test_crc32_reader_ranges_reads_long_ranges_in_chunks(void) {
+    static uint8_t data[10000];
+    for (size_t i = 0; i < sizeof(data); i++) {
+        data[i] = (uint8_t)(i * 7u);
+    }
+    /* Each range is longer than one 4096-byte chunk and needs two reads. */
+    static const uint64_t ranges[][2] = {{0, 4097}, {5000, 10000}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data));
+
+    uint32_t crc = 0;
+    bfsl_status status = bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc);
+
+    uint32_t state = bfsl_crc32_init();
+    state = bfsl_crc32_update(state, data, 4097);
+    state = bfsl_crc32_update(state, data + 5000, 5000);
+    TEST_ASSERT_EQUAL_INT(BFSL_OK, status);
+    TEST_ASSERT_EQUAL_HEX32(bfsl_crc32_finalize(state), crc);
+    TEST_ASSERT_EQUAL_UINT64(4, fx.mock.read_calls);
+}
+
+void test_crc32_reader_ranges_empty(void) {
+    /* Offsets of empty ranges are not checked, even past the end of the data. */
+    static const uint64_t ranges[][2] = {{0, 0}, {100, 100}};
+    crc32_fixture fx;
+    fixture_open(&fx, NULL, 0);
+
+    uint32_t crc = UINT32_MAX;
+    TEST_ASSERT_EQUAL_INT(BFSL_OK, bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc));
+    TEST_ASSERT_EQUAL_HEX32(UINT32_C(0x00000000), crc);
+
+    crc = UINT32_MAX;
+    TEST_ASSERT_EQUAL_INT(BFSL_OK, bfsl_crc32_reader_ranges(fixture_reader(&fx), NULL, 0, &crc));
+    TEST_ASSERT_EQUAL_HEX32(UINT32_C(0x00000000), crc);
+    TEST_ASSERT_EQUAL_UINT64(0, fx.mock.read_calls);
+}
+
+void test_crc32_reader_ranges_short_read(void) {
+    static const uint8_t data[] = "123456789";
+    static const uint64_t ranges[][2] = {{0, 4}, {4, 9}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data) - 1);
+    fx.mock.max_bytes_per_read = 3;
+
+    uint32_t crc = UINT32_MAX;
+    bfsl_status status = bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc);
+
+    TEST_ASSERT_EQUAL_INT(BFSL_ERR_TRUNCATED, status);
+    TEST_ASSERT_EQUAL_HEX32(UINT32_MAX, crc);
+    TEST_ASSERT_EQUAL_UINT64(1, fx.mock.read_calls);
+}
+
+void test_crc32_reader_ranges_out_of_bounds(void) {
+    static const uint8_t data[] = "123456789";
+    static const uint64_t ranges[][2] = {{0, 4}, {8, 10}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data) - 1);
+
+    uint32_t crc = UINT32_MAX;
+    bfsl_status status = bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc);
+
+    TEST_ASSERT_EQUAL_INT(BFSL_EOF, status);
+    TEST_ASSERT_EQUAL_HEX32(UINT32_MAX, crc);
+    TEST_ASSERT_EQUAL_UINT64(2, fx.mock.read_calls);
+}
+
+void test_crc32_reader_ranges_reversed_range(void) {
+    static const uint8_t data[] = "123456789";
+    static const uint64_t ranges[][2] = {{0, 4}, {6, 5}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data) - 1);
+
+    uint32_t crc = UINT32_MAX;
+    bfsl_status status = bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 2, &crc);
+
+    TEST_ASSERT_EQUAL_INT(BFSL_ERR_INVALID_ARGUMENT, status);
+    TEST_ASSERT_EQUAL_HEX32(UINT32_MAX, crc);
+    TEST_ASSERT_EQUAL_UINT64(1, fx.mock.read_calls);
+}
+
+void test_crc32_reader_ranges_invalid_arguments(void) {
+    static const uint8_t data[] = "data";
+    static const uint64_t ranges[][2] = {{0, 1}};
+    crc32_fixture fx;
+    fixture_open(&fx, data, sizeof(data) - 1);
+    uint32_t crc = 0;
+
+    TEST_ASSERT_EQUAL_INT(BFSL_ERR_INVALID_ARGUMENT, bfsl_crc32_reader_ranges(NULL, ranges, 1, &crc));
+    TEST_ASSERT_EQUAL_INT(BFSL_ERR_INVALID_ARGUMENT,
+                          bfsl_crc32_reader_ranges(fixture_reader(&fx), NULL, 1, &crc));
+    TEST_ASSERT_EQUAL_INT(BFSL_ERR_INVALID_ARGUMENT,
+                          bfsl_crc32_reader_ranges(fixture_reader(&fx), ranges, 1, NULL));
+    TEST_ASSERT_EQUAL_UINT64(0, fx.mock.read_calls);
+}
+
 void run_crc32_tests(void) {
     RUN_TEST(test_crc32_known_vectors);
     RUN_TEST(test_crc32_incremental_updates);
@@ -162,4 +298,13 @@ void run_crc32_tests(void) {
     RUN_TEST(test_crc32_reader_range_empty);
     RUN_TEST(test_crc32_reader_range_out_of_bounds);
     RUN_TEST(test_crc32_reader_range_invalid_arguments);
+    RUN_TEST(test_crc32_reader_ranges_skips_gaps);
+    RUN_TEST(test_crc32_reader_ranges_uses_array_order);
+    RUN_TEST(test_crc32_reader_ranges_counts_overlapping_bytes_twice);
+    RUN_TEST(test_crc32_reader_ranges_reads_long_ranges_in_chunks);
+    RUN_TEST(test_crc32_reader_ranges_empty);
+    RUN_TEST(test_crc32_reader_ranges_short_read);
+    RUN_TEST(test_crc32_reader_ranges_out_of_bounds);
+    RUN_TEST(test_crc32_reader_ranges_reversed_range);
+    RUN_TEST(test_crc32_reader_ranges_invalid_arguments);
 }
