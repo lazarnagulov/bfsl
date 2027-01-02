@@ -77,3 +77,14 @@ bfsl_configure_unit_test(
     bfsl-c-runtime-bitfield-tests
     bfsl-c-runtime-bitfield
 )
+
+add_executable(bfsl-c-runtime-bytes-tests
+    test_bytes_main.c
+    unit/test_bytes.c
+    ${BFSL_RUNTIME_SRC_DIR}/bytes.c
+)
+
+bfsl_configure_unit_test(
+    bfsl-c-runtime-bytes-tests
+    bfsl-c-runtime-bytes
+)

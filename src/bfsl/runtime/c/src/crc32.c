@@ -80,7 +80,6 @@ uint32_t bfsl_crc32_finalize(uint32_t state) {
     return state ^ 0xFFFFFFFFu;
 }
 
-/* Feeds [offset, offset + length) into *state. The caller rules out overflow. */
 static bfsl_status bfsl_crc32__reader_update(
     bfsl_reader* reader,
     uint64_t offset,
